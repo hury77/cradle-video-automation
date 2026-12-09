@@ -1,10 +1,12 @@
 import React, { useState, useEffect } from "react";
 import { translations, Language } from "../utils/translations";
+import { HumanVerdictReport } from "../types";
 
 interface QAVerdictPanelProps {
   jobId: number;
   clientName: string;
   lang?: Language;
+  specQaReport?: HumanVerdictReport | null;
   onSaveSuccess?: () => void;
 }
 
@@ -14,12 +16,13 @@ const VERDICT_LABELS = {
   review: { label: "👤 REVIEW", bg: "bg-amber-500 hover:bg-amber-600", ring: "ring-amber-500", text: "text-amber-700 dark:text-amber-300", light: "bg-amber-50 dark:bg-amber-950/40 border-amber-200 dark:border-amber-900/40" },
 };
 
-const QAVerdictPanel: React.FC<QAVerdictPanelProps> = ({ jobId, clientName, lang = "PL", onSaveSuccess }) => {
+const QAVerdictPanel: React.FC<QAVerdictPanelProps> = ({ jobId, clientName, lang = "PL", specQaReport = null, onSaveSuccess }) => {
   const t = translations[lang];
   const [verdict, setVerdict] = useState<"approve" | "reject" | "review" | null>(null);
   const [reasoning, setReasoning] = useState("");
   const [comment, setComment] = useState("");
   const [overrideReason, setOverrideReason] = useState("");
+  const [confirmSpecFailApprove, setConfirmSpecFailApprove] = useState(false);
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -46,8 +49,21 @@ const QAVerdictPanel: React.FC<QAVerdictPanelProps> = ({ jobId, clientName, lang
       .catch(() => { setIsEditing(true); });
   }, [jobId]);
 
+  const hasSpecFail = specQaReport?.verdict === "FAIL";
+  const requiresSpecFailConfirmation = hasSpecFail && verdict === "approve";
+
   const handleSave = async () => {
     if (!verdict) { setError("Select a verdict before saving."); return; }
+    if (requiresSpecFailConfirmation) {
+      if (!confirmSpecFailApprove) {
+        setError("Potwierdź akceptację mimo niezgodności ze specyfikacją techniczną.");
+        return;
+      }
+      if (!comment.trim() && !overrideReason.trim()) {
+        setError("Wpisz uzasadnienie w komentarzu QA lub powodzie nadpisania przed zatwierdzeniem niezgodnego pliku.");
+        return;
+      }
+    }
     setSaving(true);
     setError(null);
     try {
@@ -216,13 +232,33 @@ const QAVerdictPanel: React.FC<QAVerdictPanelProps> = ({ jobId, clientName, lang
             const style = VERDICT_LABELS[v];
             const isSelected = verdict === v;
             return (
-              <button key={v} onClick={() => { setVerdict(v); setSaved(false); }}
+              <button key={v} onClick={() => { setVerdict(v); setSaved(false); if (v !== "approve") setConfirmSpecFailApprove(false); }}
                 className={`flex-1 py-3 px-4 rounded-xl text-white font-black text-xs uppercase tracking-wider transition-all shadow-md ${style.bg} ${isSelected ? `ring-4 ring-offset-2 ${style.ring} scale-105` : "opacity-80 hover:opacity-100"}`}>
                 {style.label}
               </button>
             );
           })}
         </div>
+
+        {requiresSpecFailConfirmation && (
+          <div className="mb-4 rounded-xl border-2 border-rose-300 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/40 p-4 text-xs text-rose-900 dark:text-rose-200">
+            <p className="font-black uppercase tracking-wider text-rose-700 dark:text-rose-300 mb-1">
+              ⚠️ Uwaga: Plik nie spełnia specyfikacji technicznej
+            </p>
+            <p className="mb-3 opacity-90">
+              {specQaReport?.summary || "Walidacja techniczna wykryła błędy w pliku emisji."} Aby mimo to zatwierdzić (Approve), zaznacz potwierdzenie i wpisz uzasadnienie poniżej.
+            </p>
+            <label className="flex items-start gap-2 font-bold cursor-pointer">
+              <input
+                type="checkbox"
+                checked={confirmSpecFailApprove}
+                onChange={(e) => { setConfirmSpecFailApprove(e.target.checked); setError(null); }}
+                className="mt-0.5 rounded border-rose-400 text-rose-600 focus:ring-rose-500"
+              />
+              <span>Potwierdzam akceptację mimo niezgodności ze specyfikacją techniczną</span>
+            </label>
+          </div>
+        )}
 
         {/* Override Reason (only shown when overriding automated decision) */}
         {isAiDecision && (

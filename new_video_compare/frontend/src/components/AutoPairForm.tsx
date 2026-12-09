@@ -15,7 +15,7 @@ interface AutoPairFormProps {
 
 const AutoPairForm: React.FC<AutoPairFormProps> = ({ onClose }) => {
   const [cradleId, setCradleId] = useState("");
-  const [specProfileId, setSpecProfileId] = useState("");
+  const [specProfileId, setSpecProfileId] = useState("auto");
   const [expectedDurationS, setExpectedDurationS] = useState("");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");

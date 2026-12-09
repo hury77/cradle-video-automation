@@ -73,9 +73,12 @@ const SpecProfileSelector: React.FC<SpecProfileSelectorProps> = ({
           disabled={disabled || loading}
           className="block w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-white/10 bg-white dark:bg-[#161824] text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
         >
-          <option value="">
-            {loading ? "Ładowanie profili..." : "Brak walidacji specyfikacji"}
+          <option value="auto">
+            {loading
+              ? "Ładowanie profili..."
+              : "Automatycznie wykryj z pliku / zlecenia"}
           </option>
+          <option value="none">Wyłącz walidację specyfikacji</option>
           {profiles.map((p) => (
             <option key={p.profile_id} value={p.profile_id}>
               {p.profile_id} — {p.description}
@@ -84,6 +87,11 @@ const SpecProfileSelector: React.FC<SpecProfileSelectorProps> = ({
         </select>
         {loadError && (
           <p className="mt-1 text-xs text-amber-600 dark:text-amber-400">{loadError}</p>
+        )}
+        {profileId === "auto" && !loadError && (
+          <p className="mt-1.5 text-xs text-slate-500 dark:text-slate-400">
+            System automatycznie dobierze profil oraz czas trwania z nazwy pliku i metadanych wideo.
+          </p>
         )}
         {selectedProfile && (
           <p className="mt-1.5 text-xs text-slate-500 dark:text-slate-400">

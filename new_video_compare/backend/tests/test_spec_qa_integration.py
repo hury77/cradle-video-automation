@@ -109,3 +109,122 @@ def test_evaluate_emission_file_error_fallback_returns_valid_report():
     assert isinstance(report["failed_items"], list)
     assert isinstance(report["review_items"], list)
     assert isinstance(report["passed_items"], list)
+
+
+@pytest.mark.parametrize(
+    "original_name,width,height,file_format,codec,expected_profile,expected_dur",
+    [
+        # Stellantis SZ30s 16:9 MP4 -> digital.olv.16x9 + 30.0
+        (
+            "CDHBO-None_LGITE_CANone_SZ30s_16x9_PRCitroen_emis.mp4",
+            1920,
+            1080,
+            "MP4",
+            "h264",
+            "digital.olv.16x9",
+            30.0,
+        ),
+        # Philips _007s_ 9:16 MP4 -> social.vertical.1080p + 7.0
+        (
+            "1121099_WER_SOC_TK_VID_007s_RGB_9x16_LOC-M_emis.mp4",
+            1080,
+            1920,
+            "MP4",
+            "h264",
+            "social.vertical.1080p",
+            7.0,
+        ),
+        # LEGO _15s_ 16:9 MP4 -> digital.olv.16x9 + 15.0
+        (
+            "FLM_LEGO_CUT-DOWN_IN_15s_16x9_25p_OLV_emis.mp4",
+            1920,
+            1080,
+            "MP4",
+            "h264",
+            "digital.olv.16x9",
+            15.0,
+        ),
+        # P2P _Video_15_ MXF 1920x1080 -> broadcast.hd.1080p25 + 15.0
+        (
+            "1213268_P2P_Family_BOOK_SkySports_Video_15_1920x1080_DEE_emis.mxf",
+            1920,
+            1080,
+            "MXF",
+            "mpeg2video",
+            "broadcast.hd.1080p25",
+            15.0,
+        ),
+        # 1440x2560 9:16 MP4 (Meta Reels) -> social.vertical.1080p + 15.0
+        (
+            "CDMETA-208_interieur_15s_Reels_9X16_SZ15s_1440x2560_emis.mp4",
+            1440,
+            2560,
+            "MP4",
+            "h264",
+            "social.vertical.1080p",
+            15.0,
+        ),
+        # 1:1 square MP4 -> social.square.1x1 + 6.0
+        (
+            "1607774_SOC_ME_VID_Meta_Feed_006s_RGB_1x1_emis.mp4",
+            1080,
+            1080,
+            "MP4",
+            "h264",
+            "social.square.1x1",
+            6.0,
+        ),
+        # 4:5 portrait MP4 -> social.portrait.4x5 + 10.0
+        (
+            "1103999_META_Feed_10s_4x5_emis.mp4",
+            1080,
+            1350,
+            "MP4",
+            "h264",
+            "social.portrait.4x5",
+            10.0,
+        ),
+        # Ambiguous 1080x1080 ProRes MOV -> None (fail-closed)
+        (
+            "BRAND_SOCIAL_1080x1080_15s_emis.mov",
+            1080,
+            1080,
+            "MOV",
+            "prores",
+            None,
+            15.0,
+        ),
+        # Zero duration token ignored -> None
+        (
+            "ASSET_000s_16x9_emis.mp4",
+            1920,
+            1080,
+            "MP4",
+            "h264",
+            "digital.olv.16x9",
+            None,
+        ),
+    ],
+)
+def test_infer_spec_params_conventions(
+    original_name, width, height, file_format, codec, expected_profile, expected_dur
+):
+    profile_id, duration_s = spec_qa_service.infer_spec_params(
+        original_name, width, height, file_format, codec
+    )
+    assert profile_id == expected_profile
+    assert duration_s == expected_dur
+
+
+def test_reload_registry_refreshes_profiles():
+    reg = spec_qa_service.reload_registry()
+    assert reg is not None
+    ids = set(reg.list_ids())
+    assert {
+        "broadcast.hd.1080p25",
+        "digital.olv.16x9",
+        "social.vertical.1080p",
+        "social.square.1x1",
+        "social.portrait.4x5",
+    }.issubset(ids)
+

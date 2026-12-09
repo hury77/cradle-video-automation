@@ -1925,6 +1925,7 @@ const VideoComparison: React.FC<VideoComparisonProps> = ({ job, onJobReanalyzed,
           jobId={job.id}
           clientName={(job as any).client_name || ""}
           lang={lang}
+          specQaReport={results?.spec_qa_report || null}
           onSaveSuccess={onBackToDashboard}
         />
       )}

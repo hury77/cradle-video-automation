@@ -159,12 +159,34 @@ async def create_comparison_job(
         sensitivity_value = job_data.sensitivity_level.value.upper()  # "medium" -> "MEDIUM"
         sensitivity_enum = SensitivityLevel[sensitivity_value]  # Get by name
         
-        # Prepare processing config
+        # Prepare processing config with deterministic spec QA auto-detection
         proc_config = dict(job_data.processing_config or {})
-        if job_data.spec_profile_id and job_data.spec_profile_id.strip():
-            proc_config["spec_profile_id"] = job_data.spec_profile_id.strip()
-        if job_data.expected_duration_s is not None and job_data.expected_duration_s > 0:
-            proc_config["expected_duration_s"] = float(job_data.expected_duration_s)
+        raw_profile = (job_data.spec_profile_id or "").strip()
+        if raw_profile.lower() == "none":
+            proc_config.pop("spec_profile_id", None)
+            proc_config["spec_auto_detected"] = False
+        else:
+            from services.spec_qa_service import infer_spec_params
+
+            inferred_profile, inferred_duration = infer_spec_params(
+                emission_file.original_name or emission_file.filename,
+                emission_file.width,
+                emission_file.height,
+                emission_file.file_format,
+                emission_file.codec,
+            )
+            if not raw_profile or raw_profile.lower() == "auto":
+                if inferred_profile:
+                    proc_config["spec_profile_id"] = inferred_profile
+                    proc_config["spec_auto_detected"] = True
+            else:
+                proc_config["spec_profile_id"] = raw_profile
+                proc_config["spec_auto_detected"] = False
+
+            if job_data.expected_duration_s is not None and job_data.expected_duration_s > 0:
+                proc_config["expected_duration_s"] = float(job_data.expected_duration_s)
+            elif inferred_duration is not None and proc_config.get("spec_profile_id"):
+                proc_config["expected_duration_s"] = inferred_duration
 
         comparison_job = ComparisonJobModel(
             job_name=job_data.job_name,

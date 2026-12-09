@@ -36,7 +36,7 @@ const FileUpload: React.FC<FileUploadProps> = ({ onJobCreated }) => {
   const [jobName, setJobName] = useState("");
   const [creatingJob, setCreatingJob] = useState(false);
   const [sensitivityLevel, setSensitivityLevel] = useState<"low" | "high">("high");
-  const [specProfileId, setSpecProfileId] = useState("");
+  const [specProfileId, setSpecProfileId] = useState("auto");
   const [expectedDurationS, setExpectedDurationS] = useState("");
   // OCR removed — visual differences detected by SSIM+pixel diff comparison
 
@@ -191,7 +191,7 @@ const FileUpload: React.FC<FileUploadProps> = ({ onJobCreated }) => {
       setAcceptanceFile(null);
       setEmissionFile(null);
       setJobName("");
-      setSpecProfileId("");
+      setSpecProfileId("auto");
       setExpectedDurationS("");
       setIsOpen(false);
       onJobCreated();
@@ -207,7 +207,7 @@ const FileUpload: React.FC<FileUploadProps> = ({ onJobCreated }) => {
     setEmissionFile(null);
     setJobName("");
     setSensitivityLevel("high");
-    setSpecProfileId("");
+    setSpecProfileId("auto");
     setExpectedDurationS("");
     // OCR state cleanup removed
     setError(null);
