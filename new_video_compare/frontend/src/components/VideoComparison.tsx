@@ -1,7 +1,7 @@
 // frontend/src/components/VideoComparison.tsx
 import React, { useState, useEffect, useRef, useMemo } from "react";
 import WaveSurfer from 'wavesurfer.js';
-import { ComparisonJob } from "../types";
+import { ComparisonJob, HumanVerdictReport } from "../types";
 import {
   PlayIcon,
   PauseIcon,
@@ -16,6 +16,8 @@ import {
 } from "@heroicons/react/24/outline";
 import DifferenceInspector from "./DifferenceInspector";
 import QAVerdictPanel from "./QAVerdictPanel";
+import SpecReportCard from "./SpecReportCard";
+import SafeZonesOverlay from "./SafeZonesOverlay";
 
 import { translations, Language } from "../utils/translations";
 import { calculateWaveformTransforms } from "../utils/waveformAlignment";
@@ -171,6 +173,7 @@ interface ApiResults {
     confidence: number;
     description: string | null;
   }>;
+  spec_qa_report?: HumanVerdictReport | null;
 }
 
 const VideoComparison: React.FC<VideoComparisonProps> = ({ job, onJobReanalyzed, onBackToDashboard, lang = "PL", theme = "dark" }) => {
@@ -184,6 +187,7 @@ const VideoComparison: React.FC<VideoComparisonProps> = ({ job, onJobReanalyzed,
   const [prevEmissionVol, setPrevEmissionVol] = useState(1);
   const [isMuted, setIsMuted] = useState(false);
   const [showHeatmap, setShowHeatmap] = useState(false);
+  const [showSafeZones, setShowSafeZones] = useState(false);
 
   // Build video URLs from job data
   // Use http://localhost:800X in dev to bypass webpack dev proxy for large media streams, relative in prod
@@ -264,6 +268,7 @@ const VideoComparison: React.FC<VideoComparisonProps> = ({ job, onJobReanalyzed,
 
   const acceptanceVideoRef = useRef<HTMLVideoElement>(null);
   const emissionVideoRef = useRef<HTMLVideoElement>(null);
+  const emissionContainerRef = useRef<HTMLDivElement>(null);
 
   // Waveform Error States
 
@@ -923,7 +928,7 @@ const VideoComparison: React.FC<VideoComparisonProps> = ({ job, onJobReanalyzed,
               </div>
             </div>
             <div className="p-2">
-              <div className="aspect-video bg-black rounded-xl overflow-hidden relative border border-slate-200 dark:border-white/5">
+              <div ref={emissionContainerRef} className="aspect-video bg-black rounded-xl overflow-hidden relative border border-slate-200 dark:border-white/5">
                 {acceptanceLoading && (
                   <div className="absolute inset-0 flex flex-col items-center justify-center bg-slate-900/80 z-10 backdrop-blur-sm">
                     <div className="animate-spin rounded-full h-10 w-10 border-3 border-indigo-500 border-t-transparent mb-3"></div>
@@ -1031,6 +1036,23 @@ const VideoComparison: React.FC<VideoComparisonProps> = ({ job, onJobReanalyzed,
                       )}
                     </div>
 
+                    {/* Safe Zones Toggle */}
+                    {results?.spec_qa_report?.safe_zones && results.spec_qa_report.safe_zones.length > 0 && (
+                        <button
+                            type="button"
+                            onClick={() => setShowSafeZones(!showSafeZones)}
+                            className={`flex items-center space-x-1 px-2.5 py-0.5 rounded-lg text-xs font-bold transition-all ${
+                                showSafeZones
+                                ? 'bg-cyan-600 text-white shadow-md'
+                                : 'bg-slate-200 dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-300 dark:hover:bg-slate-700'
+                            }`}
+                            title="Pokaż/ukryj strefy bezpieczne (Safe Zones)"
+                        >
+                            {showSafeZones ? <EyeIcon className="w-3.5 h-3.5" /> : <EyeSlashIcon className="w-3.5 h-3.5" />}
+                            <span>Safe Zones</span>
+                        </button>
+                    )}
+
                     {/* Heatmap Toggle */}
                     {results?.overall_result?.report_data?.video?.diff_frames && (
                         <button
@@ -1050,7 +1072,7 @@ const VideoComparison: React.FC<VideoComparisonProps> = ({ job, onJobReanalyzed,
               </div>
             </div>
             <div className="p-2">
-              <div className="aspect-video bg-black rounded-xl overflow-hidden relative border border-slate-200 dark:border-white/5">
+              <div ref={emissionContainerRef} className="aspect-video bg-black rounded-xl overflow-hidden relative border border-slate-200 dark:border-white/5">
                 {emissionLoading && (
                   <div className="absolute inset-0 flex flex-col items-center justify-center bg-slate-900/80 z-10 backdrop-blur-sm">
                     <div className="animate-spin rounded-full h-10 w-10 border-3 border-indigo-500 border-t-transparent mb-3"></div>
@@ -1099,6 +1121,15 @@ const VideoComparison: React.FC<VideoComparisonProps> = ({ job, onJobReanalyzed,
                       setEmissionError(true);
                     }}
                   />
+                )}
+
+                {/* Safe Zones Overlay */}
+                {showSafeZones && results?.spec_qa_report?.safe_zones && (
+                    <SafeZonesOverlay
+                        safeZones={results.spec_qa_report.safe_zones}
+                        videoRef={emissionVideoRef}
+                        containerRef={emissionContainerRef}
+                    />
                 )}
 
                 {/* Heatmap Overlay */}
@@ -1882,6 +1913,11 @@ const VideoComparison: React.FC<VideoComparisonProps> = ({ job, onJobReanalyzed,
           </div>
         )}
       </div>
+
+      {/* ======================== SPEC QA REPORT CARD ======================== */}
+      {results?.spec_qa_report && (
+        <SpecReportCard report={results.spec_qa_report} />
+      )}
 
       {/* ======================== QA VERDICT PANEL ======================== */}
       {job.status === "completed" && (

@@ -1,5 +1,5 @@
 // frontend/src/services/api.ts
-import { ComparisonJob, FileUpload } from "../types"; // ✅ FileInfo → FileUpload
+import { ComparisonJob, FileUpload, HumanVerdictReport, ProfileOption } from "../types"; // ✅ FileInfo → FileUpload
 
 const API_BASE_URL = "/api/v1";
 
@@ -69,7 +69,7 @@ export interface ComparisonResults {
     confidence: number;
     description: string | null;
   }>;
-
+  spec_qa_report?: HumanVerdictReport | null;
 }
 
 export interface KPIStats {
@@ -221,9 +221,29 @@ class CompareAPI {
     }
   }
 
-  async autoPairJob(cradleId: string): Promise<ComparisonJob> {
+  async getSpecProfiles(): Promise<ProfileOption[]> {
+    const response = await fetch(`${API_BASE_URL}/spec-profiles`);
+    if (!response.ok) {
+      throw new Error("Failed to fetch spec profiles");
+    }
+    return response.json();
+  }
+
+  async autoPairJob(
+    cradleId: string,
+    options?: { specProfileId?: string; expectedDurationS?: number }
+  ): Promise<ComparisonJob> {
+    const formData = new FormData();
+    if (options?.specProfileId) {
+      formData.append("spec_profile_id", options.specProfileId);
+    }
+    if (options?.expectedDurationS !== undefined && options.expectedDurationS > 0) {
+      formData.append("expected_duration_s", String(options.expectedDurationS));
+    }
+
     const response = await fetch(`${API_BASE_URL}/compare/auto-pair/${cradleId}`, {
       method: "POST",
+      body: formData,
     });
     
     if (!response.ok) {

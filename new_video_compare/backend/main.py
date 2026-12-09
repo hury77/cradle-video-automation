@@ -165,10 +165,30 @@ def recover_interrupted_jobs(db_session_factory=None) -> int:
         db.close()
 
 
+def ensure_spec_qa_column(db_engine=None) -> None:
+    """Idempotently add spec_qa_report column to comparison_jobs in SQLite if missing."""
+    from sqlalchemy import inspect, text
+    from models.database import engine as default_engine
+
+    target_engine = db_engine or default_engine
+    try:
+        inspector = inspect(target_engine)
+        if not inspector.has_table("comparison_jobs"):
+            return
+        columns = {col["name"] for col in inspector.get_columns("comparison_jobs")}
+        if "spec_qa_report" not in columns:
+            with target_engine.begin() as conn:
+                conn.execute(text("ALTER TABLE comparison_jobs ADD COLUMN spec_qa_report JSON"))
+            logger.info("✅ Added spec_qa_report column to comparison_jobs table.")
+    except Exception as exc:
+        logger.warning(f"⚠️ Could not verify/add spec_qa_report column: {exc}")
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     logger.info("Uruchomienie aplikacji - system WebSocket zainicjalizowany")
     verify_git_hooks()
+    ensure_spec_qa_column()
     try:
         recover_interrupted_jobs()
     except Exception as recovery_err:
@@ -233,6 +253,7 @@ from api.v1.files import router as files_router
 from api.v1.dashboard import router as dashboard_router
 from api.v1.settings import router as settings_router
 from api.v1.system import router as system_router
+from api.v1.spec_profiles import router as spec_profiles_router
 
 # Dołącz routery
 app.include_router(compare_router, prefix="/api/v1", tags=["comparison"])
@@ -241,6 +262,7 @@ app.include_router(files_router, prefix="/api/v1", tags=["files"])
 app.include_router(dashboard_router, prefix="/api/v1/dashboard", tags=["dashboard"])
 app.include_router(settings_router, prefix="/api/v1", tags=["settings"])
 app.include_router(system_router, prefix="/api/v1", tags=["system"])
+app.include_router(spec_profiles_router, prefix="/api/v1", tags=["spec-profiles"])
 
 @app.get("/health")
 async def health_check():

@@ -28,11 +28,74 @@ export interface ComparisonJob {
   progress?: number;
   completed_at?: string;
   results?: any;
+  spec_qa_report?: HumanVerdictReport | null;
   metrics?: {
     video_similarity?: number;
     audio_similarity?: number;
     overall_similarity?: number;
   };
+}
+
+export interface SafeZoneMarginSpec {
+  name: string;
+  top_pct: number;
+  bottom_pct: number;
+  left_pct: number;
+  right_pct: number;
+}
+
+export interface SafeZoneRectSpec {
+  name: string;
+  x_pct: number;
+  y_pct: number;
+  w_pct: number;
+  h_pct: number;
+}
+
+export type SafeZoneSpec = SafeZoneMarginSpec | SafeZoneRectSpec;
+
+export interface ProfileOption {
+  profile_id: string;
+  domain: "video" | "html5";
+  version: string;
+  description: string;
+  requires_order_duration: boolean;
+  safe_zones: SafeZoneSpec[];
+}
+
+export interface HumanFlagItem {
+  code: string;
+  blocking: boolean;
+  label: string;
+  description: string;
+}
+
+export interface HumanCheckItem {
+  rule_id: string;
+  label: string;
+  status: "PASS" | "FAIL" | "REVIEW" | "INFO" | "NOT_SPECIFIED";
+  status_label: string;
+  strength: "required" | "review" | "info";
+  source: "spec" | "order" | "measurement_margin";
+  source_label: string;
+  measured: any;
+  required: any;
+  description: string;
+}
+
+export interface HumanVerdictReport {
+  verdict: "PASS" | "FAIL" | "REVIEW" | "NOT_APPLICABLE" | "NO_PROFILE" | "ERROR";
+  status_label: string;
+  summary: string;
+  profile_id: string | null;
+  profile_sha256: string | null;
+  profile_description: string | null;
+  flags: HumanFlagItem[];
+  failed_items: HumanCheckItem[];
+  review_items: HumanCheckItem[];
+  passed_items: HumanCheckItem[];
+  info_items: HumanCheckItem[];
+  safe_zones: SafeZoneSpec[];
 }
 
 export interface FileUpload {

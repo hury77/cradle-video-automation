@@ -1,6 +1,7 @@
 // frontend/src/components/AutoPairForm.tsx
 import React, { useState } from "react";
 import { compareApi } from "../services/api";
+import SpecProfileSelector from "./SpecProfileSelector";
 import {
   DocumentPlusIcon,
   ExclamationCircleIcon,
@@ -14,6 +15,8 @@ interface AutoPairFormProps {
 
 const AutoPairForm: React.FC<AutoPairFormProps> = ({ onClose }) => {
   const [cradleId, setCradleId] = useState("");
+  const [specProfileId, setSpecProfileId] = useState("");
+  const [expectedDurationS, setExpectedDurationS] = useState("");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [success, setSuccess] = useState("");
@@ -31,7 +34,16 @@ const AutoPairForm: React.FC<AutoPairFormProps> = ({ onClose }) => {
     setSuccess("");
 
     try {
-      const job = await compareApi.autoPairJob(cradleId.trim());
+      const parsedDuration = expectedDurationS.trim()
+        ? Number(expectedDurationS)
+        : undefined;
+      const job = await compareApi.autoPairJob(cradleId.trim(), {
+        specProfileId: specProfileId || undefined,
+        expectedDurationS:
+          parsedDuration && !Number.isNaN(parsedDuration) && parsedDuration > 0
+            ? parsedDuration
+            : undefined,
+      });
       setSuccess(`Job "${job.job_name}" created successfully!`);
 
       // Close modal after success
@@ -74,6 +86,14 @@ const AutoPairForm: React.FC<AutoPairFormProps> = ({ onClose }) => {
           for the given Cradle ID.
         </p>
       </div>
+
+      <SpecProfileSelector
+        profileId={specProfileId}
+        expectedDurationS={expectedDurationS}
+        onProfileChange={setSpecProfileId}
+        onExpectedDurationChange={setExpectedDurationS}
+        disabled={loading}
+      />
 
       {error && (
         <div className="rounded-lg bg-red-50 border border-red-200 p-4">
