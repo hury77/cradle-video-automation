@@ -28,6 +28,8 @@ class ComparisonJobCreate(ComparisonJobBase):
     )
     # OCR fields removed — visual differences detected by SSIM+pixel diff
     processing_config: Optional[Dict[str, Any]] = None
+    spec_profile_id: Optional[str] = Field(None, max_length=200)
+    expected_duration_s: Optional[float] = Field(None, gt=0)
     created_by: Optional[str] = Field(None, max_length=100)
 
     @validator("acceptance_file_id", "emission_file_id")
@@ -87,6 +89,9 @@ class ComparisonJobResponse(ComparisonJobBase):
 
     # Results summary (optional metrics)
     metrics: Optional[JobMetricsResponse] = None
+
+    # Spec QA Engine report
+    spec_qa_report: Optional[Dict[str, Any]] = None
 
     model_config = ConfigDict(from_attributes=True)
 

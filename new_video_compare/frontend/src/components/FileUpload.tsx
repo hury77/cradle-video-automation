@@ -11,6 +11,7 @@ import {
   VideoCameraIcon,
   Squares2X2Icon,
 } from "@heroicons/react/24/outline";
+import SpecProfileSelector from "./SpecProfileSelector";
 
 interface UploadedFile {
   id: number;
@@ -35,6 +36,8 @@ const FileUpload: React.FC<FileUploadProps> = ({ onJobCreated }) => {
   const [jobName, setJobName] = useState("");
   const [creatingJob, setCreatingJob] = useState(false);
   const [sensitivityLevel, setSensitivityLevel] = useState<"low" | "high">("high");
+  const [specProfileId, setSpecProfileId] = useState("");
+  const [expectedDurationS, setExpectedDurationS] = useState("");
   // OCR removed — visual differences detected by SSIM+pixel diff comparison
 
   const acceptanceInputRef = useRef<HTMLInputElement>(null);
@@ -149,13 +152,22 @@ const FileUpload: React.FC<FileUploadProps> = ({ onJobCreated }) => {
     setCreatingJob(true);
     setError(null);
 
-    const payload = {
+    const parsedDuration = expectedDurationS.trim()
+      ? Number(expectedDurationS)
+      : undefined;
+    const payload: Record<string, any> = {
       job_name: jobName || `Comparison ${new Date().toLocaleString()}`,
       acceptance_file_id: acceptanceFile.id,
       emission_file_id: emissionFile.id,
       comparison_type: "full",
       sensitivity_level: sensitivityLevel,
     };
+    if (specProfileId) {
+      payload.spec_profile_id = specProfileId;
+    }
+    if (parsedDuration && !Number.isNaN(parsedDuration) && parsedDuration > 0) {
+      payload.expected_duration_s = parsedDuration;
+    }
 
     console.log("Creating job with payload:", payload);
 
@@ -179,6 +191,8 @@ const FileUpload: React.FC<FileUploadProps> = ({ onJobCreated }) => {
       setAcceptanceFile(null);
       setEmissionFile(null);
       setJobName("");
+      setSpecProfileId("");
+      setExpectedDurationS("");
       setIsOpen(false);
       onJobCreated();
     } catch (err) {
@@ -193,6 +207,8 @@ const FileUpload: React.FC<FileUploadProps> = ({ onJobCreated }) => {
     setEmissionFile(null);
     setJobName("");
     setSensitivityLevel("high");
+    setSpecProfileId("");
+    setExpectedDurationS("");
     // OCR state cleanup removed
     setError(null);
   };
@@ -389,6 +405,17 @@ const FileUpload: React.FC<FileUploadProps> = ({ onJobCreated }) => {
                   fileType="emission"
                   file={emissionFile}
                   inputRef={emissionInputRef}
+                />
+              </div>
+
+              {/* Spec QA Profile Selector */}
+              <div className="mb-6">
+                <SpecProfileSelector
+                  profileId={specProfileId}
+                  expectedDurationS={expectedDurationS}
+                  onProfileChange={setSpecProfileId}
+                  onExpectedDurationChange={setExpectedDurationS}
+                  disabled={creatingJob}
                 />
               </div>
 

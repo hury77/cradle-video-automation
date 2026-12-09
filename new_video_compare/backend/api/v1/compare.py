@@ -160,7 +160,11 @@ async def create_comparison_job(
         sensitivity_enum = SensitivityLevel[sensitivity_value]  # Get by name
         
         # Prepare processing config
-        proc_config = job_data.processing_config or {}
+        proc_config = dict(job_data.processing_config or {})
+        if job_data.spec_profile_id and job_data.spec_profile_id.strip():
+            proc_config["spec_profile_id"] = job_data.spec_profile_id.strip()
+        if job_data.expected_duration_s is not None and job_data.expected_duration_s > 0:
+            proc_config["expected_duration_s"] = float(job_data.expected_duration_s)
 
         comparison_job = ComparisonJobModel(
             job_name=job_data.job_name,
@@ -488,6 +492,8 @@ async def auto_pair_files_for_comparison(
     db: Session = Depends(get_db),
     job_name: Optional[str] = Form(None),
     comparison_type: ComparisonTypeEnum = Form(ComparisonTypeEnum.FULL),
+    spec_profile_id: Optional[str] = Form(None),
+    expected_duration_s: Optional[float] = Form(None),
 ):
     """
     Automatically pair acceptance and emission files for a Cradle ID and create comparison job
@@ -535,6 +541,8 @@ async def auto_pair_files_for_comparison(
         emission_file_id=emission_file.id,
         comparison_type=comparison_type,
         cradle_id=cradle_id,
+        spec_profile_id=spec_profile_id,
+        expected_duration_s=expected_duration_s,
         created_by="auto-pairing",
     )
 
@@ -617,6 +625,12 @@ async def get_comparison_results(
         "video_result": None,
         "audio_result": None,
         "differences": [],
+        "spec_qa_report": job.spec_qa_report
+        or (
+            comparison_result.report_data.get("spec_qa")
+            if comparison_result and isinstance(comparison_result.report_data, dict)
+            else None
+        ),
     }
     
     # Add overall result if exists

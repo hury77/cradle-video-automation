@@ -1,0 +1,72 @@
+import React from "react";
+import { render, screen, fireEvent } from "@testing-library/react";
+import SpecReportCard from "./SpecReportCard";
+import { HumanVerdictReport } from "../types";
+
+const sampleReport: HumanVerdictReport = {
+  verdict: "FAIL",
+  status_label: "Niezgodny ze specyfikacją",
+  summary: "Plik nie spełnia wymagań specyfikacji: wykryto 1 błąd oraz 1 uwagę do weryfikacji.",
+  profile_id: "broadcast.hd.1080p25",
+  profile_sha256: "a".repeat(64),
+  profile_description: "Broadcast HD 16:9",
+  flags: [],
+  failed_items: [
+    {
+      rule_id: "video.fps",
+      label: "Klatkaż (FPS)",
+      status: "FAIL",
+      status_label: "Niezgodny",
+      strength: "required",
+      source: "spec",
+      source_label: "Specyfikacja profilu",
+      measured: "30/1",
+      required: "25/1",
+      description: "Wartość parametru przekracza limit.",
+    },
+  ],
+  review_items: [
+    {
+      rule_id: "video.duration_s",
+      label: "Czas trwania wideo (s)",
+      status: "REVIEW",
+      status_label: "Do weryfikacji",
+      strength: "required",
+      source: "order",
+      source_label: "Zlecenie produkcyjne",
+      measured: 15.0,
+      required: null,
+      description: "Brak wartości w zleceniu produkcyjnym — wymagana ręczna weryfikacja.",
+    },
+  ],
+  passed_items: [
+    {
+      rule_id: "video.resolution",
+      label: "Rozdzielczość obrazu",
+      status: "PASS",
+      status_label: "Zgodny",
+      strength: "required",
+      source: "spec",
+      source_label: "Specyfikacja profilu",
+      measured: "1920x1080",
+      required: "1920x1080",
+      description: "Parametr spełnia wymóg specyfikacji profilu.",
+    },
+  ],
+  info_items: [],
+  safe_zones: [],
+};
+
+describe("SpecReportCard", () => {
+  test("renders failed and review items expanded and passed items collapsed by default", () => {
+    render(<SpecReportCard report={sampleReport} />);
+
+    expect(screen.getByText("Niezgodny ze specyfikacją")).toBeInTheDocument();
+    expect(screen.getByText("Klatkaż (FPS)")).toBeInTheDocument();
+    expect(screen.getByText("Czas trwania wideo (s)")).toBeInTheDocument();
+    expect(screen.queryByText("Rozdzielczość obrazu")).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByText("Zaliczone kontrole (1)"));
+    expect(screen.getByText("Rozdzielczość obrazu")).toBeInTheDocument();
+  });
+});

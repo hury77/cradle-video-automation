@@ -75,6 +75,15 @@ class Settings(BaseSettings):
     whisper_model_size: str = Field(default="base", env="WHISPER_MODEL_SIZE")
     
     # =============================================================================
+    # SPEC QA ENGINE SETTINGS
+    # =============================================================================
+    spec_qa_enabled: bool = Field(default=True, env="SPEC_QA_ENABLED")
+    spec_profiles_dir: Path = Field(
+        default=Path("/Users/hubert.rycaj/Documents/spec-qa-engine/profiles"),
+        env="SPEC_PROFILES_DIR",
+    )
+
+    # =============================================================================
     # INTEGRATION SETTINGS
     # =============================================================================
     desktop_app_ws_url: str = Field(default="ws://localhost:8765", env="DESKTOP_APP_WS_URL")

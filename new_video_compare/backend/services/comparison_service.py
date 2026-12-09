@@ -367,6 +367,36 @@ class ComparisonService:
             logger.info(f"📄 Acceptance: {acceptance_path}")
             logger.info(f"📄 Emission: {emission_path}")
 
+            # 0. Technical Spec QA Validation (runs on emission file before heavy Video/Audio phase)
+            spec_qa_report = None
+            raw_job_cfg = job.processing_config or {}
+            spec_profile_id = raw_job_cfg.get("spec_profile_id")
+            if isinstance(spec_profile_id, str) and spec_profile_id.strip():
+                expected_dur_raw = raw_job_cfg.get("expected_duration_s")
+                expected_dur = (
+                    float(expected_dur_raw)
+                    if expected_dur_raw is not None and not isinstance(expected_dur_raw, bool)
+                    else None
+                )
+                try:
+                    from .spec_qa_service import evaluate_emission_file
+
+                    logger.info(
+                        f"📐 Running Spec QA validation on emission file (profile={spec_profile_id.strip()}, expected_duration_s={expected_dur})"
+                    )
+                    spec_qa_report = evaluate_emission_file(
+                        emission_path,
+                        spec_profile_id.strip(),
+                        expected_duration_s=expected_dur,
+                    )
+                    job.spec_qa_report = spec_qa_report
+                    db.commit()
+                    logger.info(
+                        f"📐 Spec QA verdict for job {job_id}: {spec_qa_report.get('verdict')} ({spec_qa_report.get('status_label')})"
+                    )
+                except Exception as spec_exc:
+                    logger.warning(f"⚠️ Spec QA validation skipped due to error: {spec_exc}")
+
             # Get sensitivity configuration
             sensitivity = job.sensitivity_level.value if job.sensitivity_level else "medium"
             logger.info(f"🎚️ Sensitivity Level: {sensitivity}")
@@ -376,6 +406,7 @@ class ComparisonService:
             results = {
                 "video_result": None,
                 "audio_result": None,
+                "spec_qa_report": spec_qa_report,
                 "success": True,
             }
             
@@ -954,6 +985,12 @@ class ComparisonService:
                 report_data["video"]["diff_frames"] = video_result.get("diff_image_paths")
             report_data["video"]["is_arpp_slate"] = video_result.get("is_arpp_slate", False)
             report_data["video"]["duration_difference"] = video_result.get("duration_difference", 0.0)
+
+        # Add Spec QA report to report_data and ComparisonJob
+        spec_qa_data = clean_results.get("spec_qa_report") or job.spec_qa_report
+        if spec_qa_data:
+            report_data["spec_qa"] = spec_qa_data
+            job.spec_qa_report = spec_qa_data
 
         # Create main comparison result
         comparison_result = ComparisonResult(
@@ -1638,6 +1675,12 @@ class ComparisonService:
                     "stt_skipped_reason": stt.get("skipped_reason") or ("STT was not executed for this job" if not stt else None),
                     "is_uncertain": stt.get("is_uncertain", False),
                 }
+
+            spec_qa_snap = getattr(job, "spec_qa_report", None) or (
+                results.get("spec_qa_report") if isinstance(results, dict) else None
+            )
+            if spec_qa_snap:
+                snapshot["spec_qa"] = spec_qa_snap
 
             return snapshot
 

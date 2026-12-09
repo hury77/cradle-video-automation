@@ -214,6 +214,9 @@ class ComparisonJob(Base):
     # Processing settings (JSON for flexibility)
     processing_config = Column(JSON, nullable=True)
 
+    # Spec QA Engine report (nullable JSON for emission technical spec validation)
+    spec_qa_report = Column(JSON, nullable=True)
+
     # Job status
     status = Column(
         Enum(JobStatus), nullable=False, default=JobStatus.PENDING, index=True
