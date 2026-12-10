@@ -900,7 +900,7 @@ def test_import_emea_catalog_dry_run(tmp_path, monkeypatch):
         dry_run=True,
         profiles_dir=tmp_path,
     )
-    assert 12 <= len(results) <= 14
+    assert len(results) == 25
     assert all(r["status"] == "valid (dry-run)" for r in results)
     # Dry-run must not write custom YAML files or logos to disk
     assert list(tmp_path.glob("*.yaml")) == []
@@ -908,6 +908,45 @@ def test_import_emea_catalog_dry_run(tmp_path, monkeypatch):
 
     exit_code = main(["--catalog", str(DEFAULT_CATALOG_PATH), "--dry-run", "--profiles-dir", str(tmp_path)])
     assert exit_code == 0
+
+
+def test_emea_wave2_tv_alias_matching(tmp_path, monkeypatch):
+    import shutil
+    from scripts.import_emea_profiles import DEFAULT_CATALOG_PATH, import_catalog
+
+    src_profiles = Path(spec_qa_service.settings.spec_profiles_dir)
+    if (src_profiles / "video").is_dir():
+        shutil.copytree(src_profiles / "video", tmp_path / "video")
+    monkeypatch.setattr(spec_qa_service.settings, "spec_profiles_dir", tmp_path)
+    spec_qa_service.reload_registry(profiles_dir=tmp_path)
+
+    results = import_catalog(
+        catalog_path=DEFAULT_CATALOG_PATH,
+        dry_run=False,
+        overwrite=True,
+        profiles_dir=tmp_path,
+    )
+    assert len(results) == 25
+
+    pid_tvn, _ = spec_qa_service.infer_spec_params(
+        "SPOT_TVN_emis.mxf",
+        1920,
+        1080,
+        "MXF",
+        "h264",
+        cradle_meta={"publisher_title": "TVN Media"},
+    )
+    assert pid_tvn == "pl.tvn.hd.1080i25"
+
+    pid_itv, _ = spec_qa_service.infer_spec_params(
+        "SPOT_UK_emis.mxf",
+        1920,
+        1080,
+        "MXF",
+        "prores",
+        cradle_meta={"publisher_title": "ITV"},
+    )
+    assert pid_itv == "uk.clearcast.hd.1080i25"
 
 
 

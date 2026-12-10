@@ -276,3 +276,439 @@ profiles:
         bottom_pct: 20.0
         left_pct: 6.0
         right_pct: 12.0
+
+  # ==========================================================================
+  # Wave 2 — Broadcast TV & BVOD EMEA (PL, UK, ES, DE, FR)
+  # ==========================================================================
+
+  - profile_id: "pl.tvp.hd.1080i25"
+    base_profile_id: "broadcast.hd.1080p25"
+    description: "TVP Polska Broadcast HD 1080i25 (1920x1080, 25 fps, MXF/MOV/MP4, EBU R128 -23.0 ± 0.5 LUFS)"
+    publisher_title: "TVP"
+    publisher_aliases:
+      - "Telewizja Polska"
+      - "BR TVP"
+      - "TVP1"
+      - "TVP2"
+    logo: "tvp.png"
+    review_by: "2027-06-10"
+    container_formats:
+      - "mxf"
+      - "mov"
+      - "mp4"
+    video_codecs:
+      - "h264"
+      - "prores"
+      - "mpeg2video"
+    resolutions:
+      - "1920x1080"
+    fps:
+      - "25/1"
+    loudness_target: -23.0
+    loudness_tol: 0.5
+    true_peak_max: -1.0
+    safe_zones:
+      - name: "action_safe"
+        top_pct: 3.5
+        bottom_pct: 3.5
+        left_pct: 3.5
+        right_pct: 3.5
+      - name: "title_safe"
+        top_pct: 10.0
+        bottom_pct: 10.0
+        left_pct: 10.0
+        right_pct: 10.0
+
+  - profile_id: "pl.tvn.hd.1080i25"
+    base_profile_id: "broadcast.hd.1080p25"
+    description: "TVN Polska Broadcast HD 1080i25 (1920x1080, 25 fps, MXF/MOV/MP4, EBU R128 -23.0 ± 0.5 LUFS)"
+    publisher_title: "TVN"
+    publisher_aliases:
+      - "TVN Media"
+      - "TVN WBD"
+      - "Warner Bros. Discovery"
+    logo: "tvn.png"
+    review_by: "2027-06-10"
+    container_formats:
+      - "mxf"
+      - "mov"
+      - "mp4"
+    video_codecs:
+      - "h264"
+      - "prores"
+      - "mpeg2video"
+    resolutions:
+      - "1920x1080"
+    fps:
+      - "25/1"
+    loudness_target: -23.0
+    loudness_tol: 0.5
+    true_peak_max: -1.0
+    safe_zones:
+      - name: "action_safe"
+        top_pct: 3.5
+        bottom_pct: 3.5
+        left_pct: 3.5
+        right_pct: 3.5
+      - name: "title_safe"
+        top_pct: 10.0
+        bottom_pct: 10.0
+        left_pct: 10.0
+        right_pct: 10.0
+
+  - profile_id: "pl.polsat.hd.1080i25"
+    base_profile_id: "broadcast.hd.1080p25"
+    description: "Polsat Broadcast HD 1080i25 (1920x1080, 25 fps, MXF/MOV/MP4, EBU R128 -23.0 ± 0.5 LUFS)"
+    publisher_title: "Polsat"
+    publisher_aliases:
+      - "Polsat Media"
+      - "Telewizja Polsat"
+    logo: "polsat.png"
+    review_by: "2027-06-10"
+    container_formats:
+      - "mxf"
+      - "mov"
+      - "mp4"
+    video_codecs:
+      - "h264"
+      - "prores"
+      - "mpeg2video"
+    resolutions:
+      - "1920x1080"
+    fps:
+      - "25/1"
+    loudness_target: -23.0
+    loudness_tol: 0.5
+    true_peak_max: -1.0
+    safe_zones:
+      - name: "action_safe"
+        top_pct: 3.5
+        bottom_pct: 3.5
+        left_pct: 3.5
+        right_pct: 3.5
+      - name: "title_safe"
+        top_pct: 10.0
+        bottom_pct: 10.0
+        left_pct: 10.0
+        right_pct: 10.0
+
+  - profile_id: "pl.bvod.16x9"
+    base_profile_id: "digital.olv.16x9"
+    description: "Polska BVOD 16:9 (Player / Polsat Box Go / TVP VOD, 1920x1080, 25 fps, H.264, -23.0 ± 1.0 LUFS)"
+    publisher_title: "Player"
+    publisher_aliases:
+      - "Player.pl"
+      - "Polsat Box Go"
+      - "TVP VOD"
+    logo: "player_bvod.png"
+    review_by: "2027-06-10"
+    container_formats:
+      - "mp4"
+      - "mov"
+    video_codecs:
+      - "h264"
+    resolutions:
+      - "1920x1080"
+    fps:
+      - "25/1"
+    loudness_target: -23.0
+    loudness_tol: 1.0
+    true_peak_max: -1.0
+    safe_zones:
+      - name: "bvod_safe"
+        top_pct: 5.0
+        bottom_pct: 10.0
+        left_pct: 5.0
+        right_pct: 5.0
+
+  - profile_id: "uk.clearcast.hd.1080i25"
+    base_profile_id: "broadcast.hd.1080p25"
+    description: "UK Clearcast Broadcast HD 1080i25 (ITV / Channel 4 / Sky, 1920x1080, 25 fps, EBU R128 -23.0 ± 0.5 LUFS)"
+    publisher_title: "Clearcast"
+    publisher_aliases:
+      - "ITV"
+      - "Channel 4"
+      - "Sky"
+      - "Sky Media"
+      - "Channel 5"
+    logo: "clearcast.png"
+    review_by: "2027-06-10"
+    container_formats:
+      - "mxf"
+      - "mov"
+      - "mp4"
+    video_codecs:
+      - "h264"
+      - "prores"
+      - "mpeg2video"
+    resolutions:
+      - "1920x1080"
+    fps:
+      - "25/1"
+    loudness_target: -23.0
+    loudness_tol: 0.5
+    true_peak_max: -1.0
+    safe_zones:
+      - name: "action_safe"
+        top_pct: 3.5
+        bottom_pct: 3.5
+        left_pct: 3.5
+        right_pct: 3.5
+      - name: "title_safe"
+        top_pct: 10.0
+        bottom_pct: 10.0
+        left_pct: 10.0
+        right_pct: 10.0
+
+  - profile_id: "uk.bvod.16x9"
+    base_profile_id: "digital.olv.16x9"
+    description: "UK BVOD 16:9 (ITVX / Channel 4 Streaming / Sky VOD, 1920x1080, 25 fps, H.264, -23.0 ± 1.0 LUFS)"
+    publisher_title: "ITVX"
+    publisher_aliases:
+      - "Channel 4 Streaming"
+      - "All 4"
+      - "Sky VOD"
+      - "UK BVOD"
+    logo: "itvx.png"
+    review_by: "2027-06-10"
+    container_formats:
+      - "mp4"
+      - "mov"
+    video_codecs:
+      - "h264"
+    resolutions:
+      - "1920x1080"
+    fps:
+      - "25/1"
+    loudness_target: -23.0
+    loudness_tol: 1.0
+    true_peak_max: -1.0
+    safe_zones:
+      - name: "uk_bvod_safe"
+        top_pct: 5.0
+        bottom_pct: 10.0
+        left_pct: 5.0
+        right_pct: 5.0
+
+  - profile_id: "es.atresmedia.hd.1080p25"
+    base_profile_id: "broadcast.hd.1080p25"
+    description: "Atresmedia España Broadcast HD 1080p25 (Antena 3 / laSexta, 1920x1080, 25 fps, EBU R128 -23.0 ± 0.5 LUFS)"
+    publisher_title: "Atresmedia"
+    publisher_aliases:
+      - "Antena 3"
+      - "laSexta"
+    logo: "atresmedia.png"
+    review_by: "2027-06-10"
+    container_formats:
+      - "mxf"
+      - "mov"
+      - "mp4"
+    video_codecs:
+      - "h264"
+      - "prores"
+      - "mpeg2video"
+    resolutions:
+      - "1920x1080"
+    fps:
+      - "25/1"
+    loudness_target: -23.0
+    loudness_tol: 0.5
+    true_peak_max: -1.0
+    safe_zones:
+      - name: "action_safe"
+        top_pct: 3.5
+        bottom_pct: 3.5
+        left_pct: 3.5
+        right_pct: 3.5
+      - name: "title_safe"
+        top_pct: 10.0
+        bottom_pct: 10.0
+        left_pct: 10.0
+        right_pct: 10.0
+
+  - profile_id: "es.mediaset.hd.1080p25"
+    base_profile_id: "broadcast.hd.1080p25"
+    description: "Mediaset España Broadcast HD 1080p25 (Telecinco / Cuatro, 1920x1080, 25 fps, EBU R128 -23.0 ± 0.5 LUFS)"
+    publisher_title: "Mediaset"
+    publisher_aliases:
+      - "Mediaset España"
+      - "Mediaset Espana"
+      - "Telecinco"
+      - "Cuatro"
+    logo: "mediaset.png"
+    review_by: "2027-06-10"
+    container_formats:
+      - "mxf"
+      - "mov"
+      - "mp4"
+    video_codecs:
+      - "h264"
+      - "prores"
+      - "mpeg2video"
+    resolutions:
+      - "1920x1080"
+    fps:
+      - "25/1"
+    loudness_target: -23.0
+    loudness_tol: 0.5
+    true_peak_max: -1.0
+    safe_zones:
+      - name: "action_safe"
+        top_pct: 3.5
+        bottom_pct: 3.5
+        left_pct: 3.5
+        right_pct: 3.5
+      - name: "title_safe"
+        top_pct: 10.0
+        bottom_pct: 10.0
+        left_pct: 10.0
+        right_pct: 10.0
+
+  - profile_id: "de.sevenone.hd.1080i25"
+    base_profile_id: "broadcast.hd.1080p25"
+    description: "Seven.One Deutschland Broadcast HD 1080i25 (ProSieben / SAT.1, 1920x1080, 25 fps, EBU R128 -23.0 ± 0.5 LUFS)"
+    publisher_title: "Seven.One"
+    publisher_aliases:
+      - "SevenOne"
+      - "ProSieben"
+      - "SAT.1"
+      - "ProSiebenSat.1"
+    logo: "sevenone.png"
+    review_by: "2027-06-10"
+    container_formats:
+      - "mxf"
+      - "mov"
+      - "mp4"
+    video_codecs:
+      - "h264"
+      - "prores"
+      - "mpeg2video"
+    resolutions:
+      - "1920x1080"
+    fps:
+      - "25/1"
+    loudness_target: -23.0
+    loudness_tol: 0.5
+    true_peak_max: -1.0
+    safe_zones:
+      - name: "action_safe"
+        top_pct: 3.5
+        bottom_pct: 3.5
+        left_pct: 3.5
+        right_pct: 3.5
+      - name: "title_safe"
+        top_pct: 10.0
+        bottom_pct: 10.0
+        left_pct: 10.0
+        right_pct: 10.0
+
+  - profile_id: "de.rtl.hd.1080i25"
+    base_profile_id: "broadcast.hd.1080p25"
+    description: "RTL Deutschland Broadcast HD 1080i25 (RTL / VOX / Ad Alliance, 1920x1080, 25 fps, EBU R128 -23.0 ± 0.5 LUFS)"
+    publisher_title: "RTL"
+    publisher_aliases:
+      - "RTL Deutschland"
+      - "Ad Alliance"
+      - "VOX"
+    logo: "rtl.png"
+    review_by: "2027-06-10"
+    container_formats:
+      - "mxf"
+      - "mov"
+      - "mp4"
+    video_codecs:
+      - "h264"
+      - "prores"
+      - "mpeg2video"
+    resolutions:
+      - "1920x1080"
+    fps:
+      - "25/1"
+    loudness_target: -23.0
+    loudness_tol: 0.5
+    true_peak_max: -1.0
+    safe_zones:
+      - name: "action_safe"
+        top_pct: 3.5
+        bottom_pct: 3.5
+        left_pct: 3.5
+        right_pct: 3.5
+      - name: "title_safe"
+        top_pct: 10.0
+        bottom_pct: 10.0
+        left_pct: 10.0
+        right_pct: 10.0
+
+  - profile_id: "fr.tf1.hd.1080i25"
+    base_profile_id: "broadcast.hd.1080p25"
+    description: "TF1 France Broadcast HD 1080i25 (CST RT-017 / EBU R128 -23.0 ± 0.5 LUFS, -1.0 dBTP, 1920x1080, 25 fps)"
+    publisher_title: "TF1"
+    publisher_aliases:
+      - "TF1 Pub"
+      - "TMC"
+      - "TFX"
+    logo: "tf1.png"
+    review_by: "2027-06-10"
+    container_formats:
+      - "mxf"
+      - "mov"
+      - "mp4"
+    video_codecs:
+      - "h264"
+      - "prores"
+      - "mpeg2video"
+    resolutions:
+      - "1920x1080"
+    fps:
+      - "25/1"
+    loudness_target: -23.0
+    loudness_tol: 0.5
+    true_peak_max: -1.0
+    safe_zones:
+      - name: "action_safe"
+        top_pct: 3.5
+        bottom_pct: 3.5
+        left_pct: 3.5
+        right_pct: 3.5
+      - name: "title_safe"
+        top_pct: 10.0
+        bottom_pct: 10.0
+        left_pct: 10.0
+        right_pct: 10.0
+
+  - profile_id: "fr.m6.hd.1080i25"
+    base_profile_id: "broadcast.hd.1080p25"
+    description: "M6 France Broadcast HD 1080i25 (CST RT-017 / EBU R128 -23.0 ± 0.5 LUFS, -1.0 dBTP, 1920x1080, 25 fps)"
+    publisher_title: "M6"
+    publisher_aliases:
+      - "M6 Publicité"
+      - "M6 Publicite"
+      - "W9"
+    logo: "m6.png"
+    review_by: "2027-06-10"
+    container_formats:
+      - "mxf"
+      - "mov"
+      - "mp4"
+    video_codecs:
+      - "h264"
+      - "prores"
+      - "mpeg2video"
+    resolutions:
+      - "1920x1080"
+    fps:
+      - "25/1"
+    loudness_target: -23.0
+    loudness_tol: 0.5
+    true_peak_max: -1.0
+    safe_zones:
+      - name: "action_safe"
+        top_pct: 3.5
+        bottom_pct: 3.5
+        left_pct: 3.5
+        right_pct: 3.5
+      - name: "title_safe"
+        top_pct: 10.0
+        bottom_pct: 10.0
+        left_pct: 10.0
+        right_pct: 10.0
