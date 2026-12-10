@@ -34,6 +34,8 @@ interface ApiResults {
   job_id: number;
   job_name: string;
   status: string;
+  publisher?: string | null;
+  publisher_format?: string | null;
   overall_result: {
     overall_similarity: number | null;
     is_match: boolean | null;
@@ -848,7 +850,7 @@ const VideoComparison: React.FC<VideoComparisonProps> = ({ job, onJobReanalyzed,
           </div>
 
           {/* Grid Metryczki */}
-          <div className="grid grid-cols-2 md:grid-cols-4 gap-3 text-xs">
+          <div className="grid grid-cols-2 md:grid-cols-5 gap-3 text-xs">
             {/* Cradle ID */}
             <div className="bg-slate-50 dark:bg-[#12131c] p-3 rounded-xl border border-slate-200/60 dark:border-white/5">
               <span className="text-[10px] font-extrabold text-brand-cobalt uppercase block mb-0.5">{t.cradleId}</span>
@@ -859,6 +861,19 @@ const VideoComparison: React.FC<VideoComparisonProps> = ({ job, onJobReanalyzed,
             <div className="bg-slate-50 dark:bg-[#12131c] p-3 rounded-xl border border-slate-200/60 dark:border-white/5">
               <span className="text-[10px] font-extrabold text-brand-cobalt uppercase block mb-0.5">{t.client}</span>
               <span className="font-bold text-slate-900 dark:text-white text-sm truncate block">{job.client_name || "-"}</span>
+            </div>
+
+            {/* Publisher */}
+            <div className="bg-slate-50 dark:bg-[#12131c] p-3 rounded-xl border border-slate-200/60 dark:border-white/5">
+              <span className="text-[10px] font-extrabold text-brand-cobalt uppercase block mb-0.5">PUBLISHER</span>
+              <span className="font-bold text-slate-900 dark:text-white text-sm truncate block">
+                {results?.publisher || job.publisher || "—"}
+              </span>
+              {(results?.publisher_format || job.publisher_format) && (
+                <span className="text-[11px] text-slate-500 dark:text-slate-400 truncate block mt-0.5">
+                  {results?.publisher_format || job.publisher_format}
+                </span>
+              )}
             </div>
 
             {/* Analysis Date */}

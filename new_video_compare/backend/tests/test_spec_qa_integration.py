@@ -511,3 +511,110 @@ def test_post_spec_profile_endpoint_conflict_validation_and_path_traversal(tmp_p
             assert resp_conflict.status_code == 409
 
 
+def test_comparison_job_response_and_results_extract_publisher_safely(tmp_path):
+    from datetime import datetime, timezone
+    from models.schemas.jobs import ComparisonJobResponse
+    from models.schemas.enums import JobStatusEnum, ComparisonTypeEnum
+    from models.database import SessionLocal, Base, engine
+    from models.models import ComparisonJob, File, ComparisonResult, JobStatus, ComparisonType, FileType, FileFormat
+
+    # 1. Schema-level extraction with metadata and without metadata (legacy None)
+    now = datetime.now(timezone.utc)
+    resp_with_meta = ComparisonJobResponse(
+        id=1,
+        job_name="Test Job",
+        comparison_type=ComparisonTypeEnum.FULL,
+        acceptance_file_id=10,
+        emission_file_id=20,
+        status=JobStatusEnum.COMPLETED,
+        progress=100.0,
+        created_at=now,
+        processing_config={
+            "cradle_spec_metadata": {
+                "publisher_title": "Meta",
+                "publisher_format_name": "Reels 9:16",
+            }
+        },
+    )
+    assert resp_with_meta.publisher == "Meta"
+    assert resp_with_meta.publisher_format == "Reels 9:16"
+
+    resp_legacy = ComparisonJobResponse(
+        id=2,
+        job_name="Legacy Job",
+        comparison_type=ComparisonTypeEnum.FULL,
+        acceptance_file_id=11,
+        emission_file_id=21,
+        status=JobStatusEnum.COMPLETED,
+        progress=100.0,
+        created_at=now,
+        processing_config=None,
+    )
+    assert resp_legacy.publisher is None
+    assert resp_legacy.publisher_format is None
+
+    # 2. Endpoint-level test for GET /api/v1/compare/{job_id}/results
+    test_db_engine = create_engine(f"sqlite:///{tmp_path / 'pub_test.db'}")
+    Base.metadata.create_all(bind=test_db_engine)
+    from sqlalchemy.orm import sessionmaker
+    TestSession = sessionmaker(bind=test_db_engine)
+
+    with TestSession() as db:
+        acc = File(filename="acc.mp4", original_name="acc.mp4", file_path="/tmp/acc.mp4", file_type=FileType.ACCEPTANCE, file_format=FileFormat.MP4, file_size=100)
+        emi = File(filename="emi.mp4", original_name="emi.mp4", file_path="/tmp/emi.mp4", file_type=FileType.EMISSION, file_format=FileFormat.MP4, file_size=100)
+        db.add_all([acc, emi])
+        db.flush()
+
+        job_meta = ComparisonJob(
+            job_name="Pub Job",
+            cradle_id="CR-100",
+            acceptance_file_id=acc.id,
+            emission_file_id=emi.id,
+            comparison_type=ComparisonType.FULL,
+            status=JobStatus.COMPLETED,
+            progress=100.0,
+            processing_config={
+                "cradle_spec_metadata": {
+                    "publisher_title": "TVN",
+                    "publisher_format_name": "HD 1080p25",
+                }
+            },
+        )
+        job_legacy = ComparisonJob(
+            job_name="Old Job",
+            cradle_id="CR-101",
+            acceptance_file_id=acc.id,
+            emission_file_id=emi.id,
+            comparison_type=ComparisonType.FULL,
+            status=JobStatus.COMPLETED,
+            progress=100.0,
+            processing_config=None,
+        )
+        db.add_all([job_meta, job_legacy])
+        db.flush()
+        meta_id = job_meta.id
+        legacy_id = job_legacy.id
+        db.commit()
+
+    from models.database import get_db
+
+    def _override_get_db():
+        with TestSession() as s:
+            yield s
+
+    app.dependency_overrides[get_db] = _override_get_db
+    try:
+        with TestClient(app) as client:
+            res_meta = client.get(f"/api/v1/compare/{meta_id}/results")
+            assert res_meta.status_code == 200
+            assert res_meta.json()["publisher"] == "TVN"
+            assert res_meta.json()["publisher_format"] == "HD 1080p25"
+
+            res_legacy = client.get(f"/api/v1/compare/{legacy_id}/results")
+            assert res_legacy.status_code == 200
+            assert res_legacy.json()["publisher"] is None
+            assert res_legacy.json()["publisher_format"] is None
+    finally:
+        app.dependency_overrides.pop(get_db, None)
+
+

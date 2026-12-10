@@ -1,7 +1,6 @@
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import { compareApi } from "../services/api";
 import { ProfileOption } from "../types";
-import SpecProfileWizardModal from "./SpecProfileWizardModal";
 
 interface SpecProfileSelectorProps {
   profileId: string;
@@ -21,28 +20,29 @@ const SpecProfileSelector: React.FC<SpecProfileSelectorProps> = ({
   const [profiles, setProfiles] = useState<ProfileOption[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
-  const [wizardOpen, setWizardOpen] = useState(false);
 
-  const fetchProfiles = useCallback(() => {
+  useEffect(() => {
+    let active = true;
     setLoading(true);
-    return compareApi
+    compareApi
       .getSpecProfiles()
       .then((data) => {
+        if (!active) return;
         setProfiles(Array.isArray(data) ? data : []);
         setLoadError(null);
       })
       .catch(() => {
+        if (!active) return;
         setProfiles([]);
         setLoadError("Nie udało się pobrać listy profili specyfikacji.");
       })
       .finally(() => {
-        setLoading(false);
+        if (active) setLoading(false);
       });
+    return () => {
+      active = false;
+    };
   }, []);
-
-  useEffect(() => {
-    fetchProfiles();
-  }, [fetchProfiles]);
 
   const selectedProfile = useMemo(
     () => profiles.find((p) => p.profile_id === profileId) || null,
@@ -58,43 +58,33 @@ const SpecProfileSelector: React.FC<SpecProfileSelectorProps> = ({
   };
 
   return (
-    <div className="space-y-3 rounded-xl border border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-[#12131c] p-4">
-      <div>
+    <div className="w-full min-w-0 max-w-full space-y-3 rounded-xl border border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-[#12131c] p-4">
+      <div className="w-full min-w-0 max-w-full">
         <label
           htmlFor="spec-profile-select"
           className="block text-xs font-bold text-slate-700 dark:text-slate-200 mb-1.5"
         >
           Profil specyfikacji technicznej (opcjonalny)
         </label>
-        <div className="flex items-center gap-2">
-          <select
-            id="spec-profile-select"
-            value={profileId}
-            onChange={(e) => handleSelectChange(e.target.value)}
-            disabled={disabled || loading}
-            className="block flex-1 px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-white/10 bg-white dark:bg-[#161824] text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
-          >
-            <option value="auto">
-              {loading
-                ? "Ładowanie profili..."
-                : "Automatycznie wykryj z pliku / zlecenia"}
+        <select
+          id="spec-profile-select"
+          value={profileId}
+          onChange={(e) => handleSelectChange(e.target.value)}
+          disabled={disabled || loading}
+          className="block w-full min-w-0 max-w-full truncate px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-white/10 bg-white dark:bg-[#161824] text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
+        >
+          <option value="auto">
+            {loading
+              ? "Ładowanie profili..."
+              : "Automatycznie wykryj z pliku / zlecenia"}
+          </option>
+          <option value="none">Wyłącz walidację specyfikacji</option>
+          {profiles.map((p) => (
+            <option key={p.profile_id} value={p.profile_id}>
+              {p.profile_id} — {p.description}
             </option>
-            <option value="none">Wyłącz walidację specyfikacji</option>
-            {profiles.map((p) => (
-              <option key={p.profile_id} value={p.profile_id}>
-                {p.profile_id} — {p.description}
-              </option>
-            ))}
-          </select>
-          <button
-            type="button"
-            onClick={() => setWizardOpen(true)}
-            disabled={disabled || loading}
-            className="shrink-0 px-3 py-2 text-xs font-bold rounded-lg border border-indigo-300 dark:border-indigo-500/40 bg-indigo-50 dark:bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 hover:bg-indigo-100 dark:hover:bg-indigo-500/25 disabled:opacity-50"
-          >
-            + Nowy profil
-          </button>
-        </div>
+          ))}
+        </select>
         {loadError && (
           <p className="mt-1 text-xs text-amber-600 dark:text-amber-400">{loadError}</p>
         )}
@@ -134,21 +124,6 @@ const SpecProfileSelector: React.FC<SpecProfileSelectorProps> = ({
           </p>
         </div>
       )}
-      <SpecProfileWizardModal
-        isOpen={wizardOpen}
-        profiles={profiles}
-        initialBaseProfileId={
-          profileId !== "auto" && profileId !== "none" ? profileId : undefined
-        }
-        onClose={() => setWizardOpen(false)}
-        onCreated={(created) => {
-          fetchProfiles();
-          onProfileChange(created.profile_id);
-          if (!created.requires_order_duration) {
-            onExpectedDurationChange("");
-          }
-        }}
-      />
     </div>
   );
 };

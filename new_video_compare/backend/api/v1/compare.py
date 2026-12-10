@@ -638,12 +638,22 @@ async def get_comparison_results(
         DifferenceTimestamp.job_id == job_id
     ).all()
     
+    # Extract publisher metadata safely from processing_config
+    proc_cfg = job.processing_config if isinstance(job.processing_config, dict) else {}
+    cradle_meta = proc_cfg.get("cradle_spec_metadata") if isinstance(proc_cfg.get("cradle_spec_metadata"), dict) else {}
+    raw_pub = cradle_meta.get("publisher_title")
+    raw_pub_fmt = cradle_meta.get("publisher_format_name")
+    publisher_val = raw_pub.strip() if isinstance(raw_pub, str) and raw_pub.strip() else None
+    publisher_fmt_val = raw_pub_fmt.strip() if isinstance(raw_pub_fmt, str) and raw_pub_fmt.strip() else None
+
     # Build response
     response = {
         "job_id": job_id,
         "job_name": job.job_name,
         "status": job.status.value,
         "completed_at": job.completed_at.isoformat() if job.completed_at else None,
+        "publisher": publisher_val,
+        "publisher_format": publisher_fmt_val,
         "acceptance_file": {
             "id": job.acceptance_file.id,
             "filename": job.acceptance_file.filename,

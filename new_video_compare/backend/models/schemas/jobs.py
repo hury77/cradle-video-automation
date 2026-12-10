@@ -1,4 +1,4 @@
-from pydantic import BaseModel, Field, ConfigDict, validator
+from pydantic import BaseModel, Field, ConfigDict, validator, model_validator
 from typing import Optional, List, Dict, Any
 from datetime import datetime
 from .enums import JobStatusEnum, ComparisonTypeEnum, SensitivityLevel
@@ -93,7 +93,26 @@ class ComparisonJobResponse(ComparisonJobBase):
     # Spec QA Engine report
     spec_qa_report: Optional[Dict[str, Any]] = None
 
+    # Publisher metadata (extracted safely from processing_config.cradle_spec_metadata)
+    publisher: Optional[str] = None
+    publisher_format: Optional[str] = None
+
     model_config = ConfigDict(from_attributes=True)
+
+    @model_validator(mode="after")
+    def _populate_publisher_from_config(self) -> "ComparisonJobResponse":
+        if isinstance(self.processing_config, dict):
+            meta = self.processing_config.get("cradle_spec_metadata")
+            if isinstance(meta, dict):
+                if self.publisher is None:
+                    raw_pub = meta.get("publisher_title")
+                    if isinstance(raw_pub, str) and raw_pub.strip():
+                        self.publisher = raw_pub.strip()
+                if self.publisher_format is None:
+                    raw_fmt = meta.get("publisher_format_name")
+                    if isinstance(raw_fmt, str) and raw_fmt.strip():
+                        self.publisher_format = raw_fmt.strip()
+        return self
 
 
 # =============================================================================

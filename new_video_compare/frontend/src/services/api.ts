@@ -77,6 +77,8 @@ export interface ComparisonResults {
     description: string | null;
   }>;
   spec_qa_report?: HumanVerdictReport | null;
+  publisher?: string | null;
+  publisher_format?: string | null;
 }
 
 export interface KPIStats {

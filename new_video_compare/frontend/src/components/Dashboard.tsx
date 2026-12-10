@@ -31,9 +31,10 @@ import {
 } from 'chart.js';
 import { Line } from 'react-chartjs-2';
 
-import { ComparisonJob } from "../types";
+import { ComparisonJob, ProfileOption } from "../types";
 import { compareApi, DashboardStats } from "../services/api";
 import FileUpload from "./FileUpload";
+import SpecProfileWizardModal from "./SpecProfileWizardModal";
 import { translations, Language } from "../utils/translations";
 
 ChartJS.register(
@@ -89,6 +90,35 @@ const Dashboard: React.FC<DashboardProps> = ({ onSelectJob, viewMode, lang = "PL
   const [cradleIdFilter, setCradleIdFilter] = useState<string>("");
   const [clientFilter, setClientFilter] = useState<string>("");
   const [typeFilter, setTypeFilter] = useState<string>("");
+  const [publisherFilter, setPublisherFilter] = useState<string>("");
+  const [specWizardOpen, setSpecWizardOpen] = useState<boolean>(false);
+  const [specProfiles, setSpecProfiles] = useState<ProfileOption[]>([]);
+
+  const loadSpecProfiles = () => {
+    compareApi
+      .getSpecProfiles()
+      .then((data) => setSpecProfiles(Array.isArray(data) ? data : []))
+      .catch(() => setSpecProfiles([]));
+  };
+
+  useEffect(() => {
+    loadSpecProfiles();
+  }, []);
+
+  const uniquePublishers = React.useMemo(() => {
+    const set = new Set<string>();
+    for (const j of jobs) {
+      if (j.publisher && j.publisher.trim()) {
+        set.add(j.publisher.trim());
+      }
+    }
+    return Array.from(set).sort((a, b) => a.localeCompare(b));
+  }, [jobs]);
+
+  const filteredJobs = React.useMemo(() => {
+    if (!publisherFilter) return jobs;
+    return jobs.filter((j) => j.publisher === publisherFilter);
+  }, [jobs, publisherFilter]);
 
   useEffect(() => {
     fetchJobs();
@@ -556,6 +586,16 @@ const Dashboard: React.FC<DashboardProps> = ({ onSelectJob, viewMode, lang = "PL
             <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
               <h2 className="text-lg font-black text-slate-900 dark:text-white">Active Jobs & History</h2>
               <div className="flex items-center space-x-3">
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (specProfiles.length === 0) loadSpecProfiles();
+                    setSpecWizardOpen(true);
+                  }}
+                  className="inline-flex items-center px-4 py-2.5 bg-indigo-50 dark:bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 border border-indigo-300 dark:border-indigo-500/40 font-medium rounded-xl hover:bg-indigo-100 dark:hover:bg-indigo-500/25 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-indigo-500 shadow-sm transition-all"
+                >
+                  + Nowy profil
+                </button>
                 <FileUpload onJobCreated={() => fetchJobs()} />
               </div>
             </div>
@@ -608,6 +648,20 @@ const Dashboard: React.FC<DashboardProps> = ({ onSelectJob, viewMode, lang = "PL
                   </select>
                </div>
 
+               <div className="flex items-center bg-white dark:bg-[#12131c] border border-slate-200 dark:border-white/10 rounded-lg px-2.5 py-1 shadow-sm">
+                  <span className="text-xs font-bold text-slate-400 mr-2">Publisher:</span>
+                  <select
+                    value={publisherFilter}
+                    onChange={(e) => setPublisherFilter(e.target.value)}
+                    className="text-xs font-bold bg-transparent border-none focus:ring-0 text-slate-700 dark:text-slate-200"
+                  >
+                    <option value="" className="dark:bg-[#161824]">All Publishers</option>
+                    {uniquePublishers.map((pub) => (
+                      <option key={pub} value={pub} className="dark:bg-[#161824]">{pub}</option>
+                    ))}
+                  </select>
+               </div>
+
                <div className="flex items-center bg-white dark:bg-[#12131c] border border-slate-200 dark:border-white/10 rounded-lg px-3 py-1 shadow-sm flex-1 min-w-[160px]">
                   <input 
                     type="text" 
@@ -618,12 +672,13 @@ const Dashboard: React.FC<DashboardProps> = ({ onSelectJob, viewMode, lang = "PL
                   />
                </div>
 
-               {(statusFilter || clientFilter || typeFilter || cradleIdFilter) && (
+               {(statusFilter || clientFilter || typeFilter || publisherFilter || cradleIdFilter) && (
                  <button 
                   onClick={() => {
                     setStatusFilter("");
                     setClientFilter("");
                     setTypeFilter("");
+                    setPublisherFilter("");
                     setCradleIdFilter("");
                   }}
                   className="text-xs text-indigo-600 dark:text-cyan-400 hover:underline font-bold ml-2"
@@ -634,7 +689,7 @@ const Dashboard: React.FC<DashboardProps> = ({ onSelectJob, viewMode, lang = "PL
             </div>
           </div>
 
-          {!jobs.length ? (
+          {!filteredJobs.length ? (
             <div className="px-6 py-12 text-center">
               <SparklesIcon className="mx-auto h-12 w-12 text-slate-400" />
               <h3 className="mt-2 text-sm font-bold text-slate-900 dark:text-white">No comparison jobs</h3>
@@ -654,7 +709,7 @@ const Dashboard: React.FC<DashboardProps> = ({ onSelectJob, viewMode, lang = "PL
                   </tr>
                 </thead>
                 <tbody className="bg-white dark:bg-[#161824] divide-y divide-slate-100 dark:divide-white/5">
-                  {jobs.map((job: ComparisonJob) => (
+                  {filteredJobs.map((job: ComparisonJob) => (
                     <tr key={job.id} className="hover:bg-slate-50 dark:hover:bg-slate-800/40 transition-colors">
                       <td className="px-6 py-4 whitespace-nowrap">
                         <div className="flex items-center cursor-pointer group" onClick={() => job.status === "completed" && onSelectJob(job)}>
@@ -663,7 +718,14 @@ const Dashboard: React.FC<DashboardProps> = ({ onSelectJob, viewMode, lang = "PL
                           </div>
                           <div className="ml-4">
                             <div className="text-sm font-black text-slate-900 dark:text-white group-hover:text-indigo-600 dark:group-hover:text-cyan-400 transition-colors">{job.job_name}</div>
-                            <div className="text-xs font-bold text-slate-400">ID: {job.cradle_id}</div>
+                            <div className="flex items-center gap-2 text-xs font-bold text-slate-400">
+                              <span>ID: {job.cradle_id}</span>
+                              {job.publisher && (
+                                <span className="inline-flex items-center px-2 py-0.5 rounded-md text-[10px] font-bold bg-indigo-50 dark:bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-500/30">
+                                  {job.publisher}
+                                </span>
+                              )}
+                            </div>
                           </div>
                         </div>
                       </td>
@@ -728,6 +790,13 @@ const Dashboard: React.FC<DashboardProps> = ({ onSelectJob, viewMode, lang = "PL
           )}
         </div>
       </div>
+
+      <SpecProfileWizardModal
+        isOpen={specWizardOpen}
+        profiles={specProfiles}
+        onClose={() => setSpecWizardOpen(false)}
+        onCreated={() => loadSpecProfiles()}
+      />
     </div>
   );
 };
