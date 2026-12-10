@@ -35,6 +35,7 @@ import { ComparisonJob, ProfileOption } from "../types";
 import { compareApi, DashboardStats } from "../services/api";
 import FileUpload from "./FileUpload";
 import SpecProfileWizardModal from "./SpecProfileWizardModal";
+import SpecProfilesBrowserModal from "./SpecProfilesBrowserModal";
 import { translations, Language } from "../utils/translations";
 
 ChartJS.register(
@@ -92,6 +93,9 @@ const Dashboard: React.FC<DashboardProps> = ({ onSelectJob, viewMode, lang = "PL
   const [typeFilter, setTypeFilter] = useState<string>("");
   const [publisherFilter, setPublisherFilter] = useState<string>("");
   const [specWizardOpen, setSpecWizardOpen] = useState<boolean>(false);
+  const [specBrowserOpen, setSpecBrowserOpen] = useState<boolean>(false);
+  const [wizardBaseProfileId, setWizardBaseProfileId] = useState<string | undefined>(undefined);
+  const [wizardEditProfileId, setWizardEditProfileId] = useState<string | undefined>(undefined);
   const [specProfiles, setSpecProfiles] = useState<ProfileOption[]>([]);
 
   const loadSpecProfiles = () => {
@@ -590,6 +594,18 @@ const Dashboard: React.FC<DashboardProps> = ({ onSelectJob, viewMode, lang = "PL
                   type="button"
                   onClick={() => {
                     if (specProfiles.length === 0) loadSpecProfiles();
+                    setSpecBrowserOpen(true);
+                  }}
+                  className="inline-flex items-center px-4 py-2.5 bg-slate-100 dark:bg-white/10 text-slate-800 dark:text-slate-200 border border-slate-300 dark:border-white/15 font-medium rounded-xl hover:bg-slate-200 dark:hover:bg-white/15 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-indigo-500 shadow-sm transition-all"
+                >
+                  Specyfikacje
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (specProfiles.length === 0) loadSpecProfiles();
+                    setWizardEditProfileId(undefined);
+                    setWizardBaseProfileId(undefined);
                     setSpecWizardOpen(true);
                   }}
                   className="inline-flex items-center px-4 py-2.5 bg-indigo-50 dark:bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 border border-indigo-300 dark:border-indigo-500/40 font-medium rounded-xl hover:bg-indigo-100 dark:hover:bg-indigo-500/25 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-indigo-500 shadow-sm transition-all"
@@ -796,9 +812,29 @@ const Dashboard: React.FC<DashboardProps> = ({ onSelectJob, viewMode, lang = "PL
         </div>
       </div>
 
+      <SpecProfilesBrowserModal
+        isOpen={specBrowserOpen}
+        profiles={specProfiles}
+        onClose={() => setSpecBrowserOpen(false)}
+        onClone={(profileId) => {
+          setSpecBrowserOpen(false);
+          setWizardEditProfileId(undefined);
+          setWizardBaseProfileId(profileId);
+          setSpecWizardOpen(true);
+        }}
+        onEdit={(profileId) => {
+          setSpecBrowserOpen(false);
+          setWizardBaseProfileId(undefined);
+          setWizardEditProfileId(profileId);
+          setSpecWizardOpen(true);
+        }}
+      />
+
       <SpecProfileWizardModal
         isOpen={specWizardOpen}
         profiles={specProfiles}
+        initialBaseProfileId={wizardBaseProfileId}
+        initialProfileId={wizardEditProfileId}
         onClose={() => setSpecWizardOpen(false)}
         onCreated={() => loadSpecProfiles()}
       />

@@ -63,6 +63,13 @@ export interface ProfileOption {
   description: string;
   requires_order_duration: boolean;
   safe_zones: SafeZoneSpec[];
+  logo_url?: string | null;
+  is_custom?: boolean;
+  aspect_ratio?: string;
+  metadata?: {
+    publisher_title?: string;
+    publisher_format_name?: string;
+  };
 }
 
 export interface ProfileTechnicalDefaults {

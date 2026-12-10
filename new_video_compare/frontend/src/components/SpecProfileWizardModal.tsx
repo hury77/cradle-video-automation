@@ -12,6 +12,7 @@ interface SpecProfileWizardModalProps {
   isOpen: boolean;
   profiles: ProfileOption[];
   initialBaseProfileId?: string;
+  initialProfileId?: string;
   onClose: () => void;
   onCreated: (created: ProfileOption) => void;
 }
@@ -53,15 +54,19 @@ const SpecProfileWizardModal: React.FC<SpecProfileWizardModalProps> = ({
   isOpen,
   profiles,
   initialBaseProfileId,
+  initialProfileId,
   onClose,
   onCreated,
 }) => {
+  const isEditMode = Boolean(initialProfileId);
+
   const defaultBase = useMemo(() => {
+    if (initialProfileId) return initialProfileId;
     if (initialBaseProfileId && profiles.some((p) => p.profile_id === initialBaseProfileId)) {
       return initialBaseProfileId;
     }
     return profiles[0]?.profile_id || "digital.olv.16x9";
-  }, [initialBaseProfileId, profiles]);
+  }, [initialProfileId, initialBaseProfileId, profiles]);
 
   const [step, setStep] = useState<1 | 2 | 3>(1);
   const [baseProfileId, setBaseProfileId] = useState<string>(defaultBase);
@@ -73,6 +78,8 @@ const SpecProfileWizardModal: React.FC<SpecProfileWizardModalProps> = ({
   const [reviewBy, setReviewBy] = useState<string>(
     new Date().toISOString().slice(0, 10)
   );
+  const [logoFile, setLogoFile] = useState<File | null>(null);
+  const [logoPreviewUrl, setLogoPreviewUrl] = useState<string | null>(null);
 
   // Step 2: Technical parameters
   const [resolutionsText, setResolutionsText] = useState<string>("1920x1080");
@@ -99,8 +106,29 @@ const SpecProfileWizardModal: React.FC<SpecProfileWizardModalProps> = ({
     if (!isOpen) return;
     setStep(1);
     setError(null);
+    setLogoFile(null);
     setBaseProfileId(defaultBase);
-  }, [isOpen, defaultBase]);
+    if (initialProfileId) {
+      setProfileId(initialProfileId);
+    } else {
+      setProfileId("");
+      setDescription("");
+      setPublisherTitle("");
+      setPublisherFormatName("");
+      setSourceUrl("");
+      setReviewBy(new Date().toISOString().slice(0, 10));
+      setLogoPreviewUrl(null);
+    }
+  }, [isOpen, defaultBase, initialProfileId]);
+
+  useEffect(() => {
+    if (!logoFile) return;
+    const objectUrl = URL.createObjectURL(logoFile);
+    setLogoPreviewUrl(objectUrl);
+    return () => {
+      URL.revokeObjectURL(objectUrl);
+    };
+  }, [logoFile]);
 
   useEffect(() => {
     if (!isOpen || !baseProfileId) return;
@@ -110,6 +138,15 @@ const SpecProfileWizardModal: React.FC<SpecProfileWizardModalProps> = ({
       .getSpecProfileDetail(baseProfileId)
       .then((detail) => {
         if (!active) return;
+        if (initialProfileId && baseProfileId === initialProfileId) {
+          setProfileId(detail.profile_id);
+          setDescription(detail.description || "");
+          setPublisherTitle(detail.metadata?.publisher_title || "");
+          setPublisherFormatName(detail.metadata?.publisher_format_name || "");
+          setSourceUrl(detail.source_url || "");
+          setReviewBy(detail.review_by || new Date().toISOString().slice(0, 10));
+          setLogoPreviewUrl(detail.logo_url || null);
+        }
         const tech = detail.technical;
         if (tech) {
           setResolutionsText((tech.resolutions || []).join(", "));
@@ -140,7 +177,9 @@ const SpecProfileWizardModal: React.FC<SpecProfileWizardModalProps> = ({
     return () => {
       active = false;
     };
-  }, [isOpen, baseProfileId, profiles]);
+    },
+    [isOpen, baseProfileId, initialProfileId, profiles]
+  );
 
   const refDims = useMemo(
     () => parseResolutionDims(splitCommaList(resolutionsText)),
@@ -280,12 +319,17 @@ const SpecProfileWizardModal: React.FC<SpecProfileWizardModalProps> = ({
       loudness_tol: parseFloat(loudnessTol),
       true_peak_max: parseFloat(truePeakMax),
       safe_zones: safeZones,
+      overwrite: isEditMode,
     };
 
     setSubmitting(true);
     setError(null);
     try {
       const created = await compareApi.createSpecProfile(payload);
+      if (logoFile) {
+        const logoRes = await compareApi.uploadSpecProfileLogo(created.profile_id, logoFile);
+        created.logo_url = logoRes.logo_url;
+      }
       onCreated(created);
       onClose();
     } catch (err: any) {
@@ -309,7 +353,7 @@ const SpecProfileWizardModal: React.FC<SpecProfileWizardModalProps> = ({
               id="spec-wizard-title"
               className="text-base font-bold text-slate-900 dark:text-white"
             >
-              Kreator profilu specyfikacji YAML
+              {isEditMode ? `Edycja profilu: ${initialProfileId}` : "Kreator profilu specyfikacji YAML"}
             </h2>
             <p className="text-xs text-slate-500 dark:text-slate-400">
               Krok {step} z 3 — {step === 1 ? "Baza i Publisher" : step === 2 ? "Parametry techniczne" : "Edytor Safe Zones"}
@@ -366,8 +410,9 @@ const SpecProfileWizardModal: React.FC<SpecProfileWizardModalProps> = ({
                 <select
                   id="wizard-base-profile"
                   value={baseProfileId}
+                  disabled={isEditMode}
                   onChange={(e) => setBaseProfileId(e.target.value)}
-                  className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-white/10 bg-white dark:bg-[#12131c] text-slate-900 dark:text-white"
+                  className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-white/10 bg-white dark:bg-[#12131c] text-slate-900 dark:text-white disabled:opacity-60"
                 >
                   {profiles.map((p) => (
                     <option key={p.profile_id} value={p.profile_id}>
@@ -394,9 +439,10 @@ const SpecProfileWizardModal: React.FC<SpecProfileWizardModalProps> = ({
                     id="wizard-profile-id"
                     type="text"
                     value={profileId}
+                    disabled={isEditMode}
                     onChange={(e) => setProfileId(e.target.value)}
                     placeholder="np. google.pmax.vertical"
-                    className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-white/10 bg-white dark:bg-[#12131c] text-slate-900 dark:text-white"
+                    className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-white/10 bg-white dark:bg-[#12131c] text-slate-900 dark:text-white disabled:opacity-60"
                   />
                 </div>
                 <div>
@@ -483,6 +529,34 @@ const SpecProfileWizardModal: React.FC<SpecProfileWizardModalProps> = ({
                   placeholder="https://..."
                   className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-white/10 bg-white dark:bg-[#12131c] text-slate-900 dark:text-white"
                 />
+              </div>
+
+              <div>
+                <label
+                  htmlFor="wizard-publisher-logo"
+                  className="block text-xs font-bold text-slate-700 dark:text-slate-200 mb-1"
+                >
+                  Logo publishera (PNG/JPG/SVG, max 2 MB, opcjonalne)
+                </label>
+                <div className="flex items-center gap-3">
+                  {logoPreviewUrl && (
+                    <img
+                      src={logoPreviewUrl}
+                      alt="Podgląd logo publishera"
+                      className="w-11 h-11 rounded-lg object-contain bg-white border border-slate-200 dark:border-white/10 p-1 shrink-0"
+                    />
+                  )}
+                  <input
+                    id="wizard-publisher-logo"
+                    type="file"
+                    accept=".png,.jpg,.jpeg,.svg,image/png,image/jpeg,image/svg+xml"
+                    onChange={(e) => {
+                      const file = e.target.files?.[0] || null;
+                      setLogoFile(file);
+                    }}
+                    className="block w-full text-xs text-slate-600 dark:text-slate-300 file:mr-3 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-semibold file:bg-indigo-50 file:text-indigo-700 dark:file:bg-indigo-500/20 dark:file:text-indigo-300 hover:file:bg-indigo-100"
+                  />
+                </div>
               </div>
             </div>
           )}
@@ -856,7 +930,7 @@ const SpecProfileWizardModal: React.FC<SpecProfileWizardModalProps> = ({
                   disabled={submitting}
                   className="px-4 py-2 rounded-lg text-xs font-bold bg-emerald-600 hover:bg-emerald-500 disabled:opacity-60 text-white"
                 >
-                  {submitting ? "Zapisywanie..." : "Zapisz profil"}
+                  {submitting ? "Zapisywanie..." : isEditMode ? "Zapisz zmiany" : "Zapisz profil"}
                 </button>
               )}
             </div>

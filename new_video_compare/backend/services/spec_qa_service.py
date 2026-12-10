@@ -5,6 +5,7 @@ Integrates offline spec-qa-engine for technical specification validation of emis
 
 from __future__ import annotations
 
+import io
 import json
 import logging
 import os
@@ -13,7 +14,7 @@ import shutil
 import sys
 import tempfile
 import threading
-from datetime import date
+from datetime import date, datetime
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -38,6 +39,9 @@ _RE_CRADLE_DIM_DURATION = re.compile(r"(?:^|[_\-\s])0*(\d+(?:\.\d+)?)s(?:[_\-\s]
 _RE_CRADLE_DIM_RES = re.compile(r"(\d{3,4})\s*[x×]\s*(\d{3,4})", re.IGNORECASE)
 _PROFILE_ID_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{2,63}$")
 _PUBLISHER_META_FILENAME = "publisher_metadata.json"
+_LOGOS_SUBDIR = "logos"
+_ALLOWED_LOGO_EXTENSIONS = (".png", ".jpg", ".jpeg", ".svg")
+_MAX_LOGO_SIZE_BYTES = 2 * 1024 * 1024  # 2 MB
 
 
 class SpecProfileError(Exception):
@@ -413,6 +417,122 @@ def infer_spec_params(
     return None, expected_duration_s
 
 
+def _validate_profile_id(raw_profile_id: Any) -> str:
+    """Validate and normalize a spec profile_id against path traversal and allowed characters."""
+    if not isinstance(raw_profile_id, str) or not raw_profile_id.strip():
+        raise SpecProfileValidationError("Pole 'profile_id' jest wymagane.")
+
+    profile_id = raw_profile_id.strip()
+    if "/" in profile_id or "\\" in profile_id or ".." in profile_id:
+        raise SpecProfileValidationError("Niedozwolone znaki ścieżki w 'profile_id'.")
+    if not _PROFILE_ID_RE.fullmatch(profile_id):
+        raise SpecProfileValidationError(
+            "Nieprawidłowy format 'profile_id' (dozwolone: małe litery, cyfry, '.', '_', '-', długość 3-64, np. 'google.pmax.vertical')."
+        )
+    return profile_id
+
+
+def _get_logos_dir(profiles_dir: Optional[Path] = None) -> Path:
+    base_dir = (Path(profiles_dir) if profiles_dir is not None else Path(settings.spec_profiles_dir)).resolve()
+    return (base_dir / _LOGOS_SUBDIR).resolve()
+
+
+def get_profile_logo_path(profile_id: str, profiles_dir: Optional[Path] = None) -> Optional[Path]:
+    """Return the resolved path to a profile's publisher logo file if it exists, else None."""
+    pid = _validate_profile_id(profile_id)
+    logos_dir = _get_logos_dir(profiles_dir=profiles_dir)
+    if not logos_dir.is_dir():
+        return None
+    for ext in _ALLOWED_LOGO_EXTENSIONS:
+        candidate = (logos_dir / f"{pid}{ext}").resolve()
+        if candidate.parent == logos_dir and candidate.is_relative_to(logos_dir) and candidate.is_file():
+            return candidate
+    return None
+
+
+def get_profile_logo_url(profile_id: str, profiles_dir: Optional[Path] = None) -> Optional[str]:
+    """Return the API URL for a profile's publisher logo if uploaded, else None."""
+    if get_profile_logo_path(profile_id, profiles_dir=profiles_dir) is not None:
+        return f"/api/v1/spec-profiles/{profile_id}/logo"
+    return None
+
+
+def save_profile_logo(
+    profile_id: str,
+    filename: str,
+    content: bytes,
+    profiles_dir: Optional[Path] = None,
+) -> Dict[str, Any]:
+    """Validate and atomically store a publisher logo (.png/.jpg/.jpeg/.svg, <= 2 MB) for a profile."""
+    pid = _validate_profile_id(profile_id)
+    base_dir = (Path(profiles_dir) if profiles_dir is not None else Path(settings.spec_profiles_dir)).resolve()
+
+    registry = _load_registry(profiles_dir=base_dir)
+    if registry is None or not registry.contains(pid):
+        raise SpecProfileNotFoundError(f"Profil '{pid}' nie został znaleziony.")
+
+    ext = Path(filename or "").suffix.lower()
+    if ext not in _ALLOWED_LOGO_EXTENSIONS:
+        raise SpecProfileValidationError(
+            f"Nieobsługiwany format logo '{ext or 'brak'}'. Dozwolone rozszerzenia: {', '.join(_ALLOWED_LOGO_EXTENSIONS)}."
+        )
+
+    if not content:
+        raise SpecProfileValidationError("Przesłany plik logo jest pusty.")
+    if len(content) > _MAX_LOGO_SIZE_BYTES:
+        raise SpecProfileValidationError("Plik logo przekracza maksymalny rozmiar 2 MB.")
+
+    logos_dir = _get_logos_dir(profiles_dir=base_dir)
+    logos_dir.mkdir(parents=True, exist_ok=True)
+    target_path = (logos_dir / f"{pid}{ext}").resolve()
+    if target_path.parent != logos_dir or not target_path.is_relative_to(logos_dir):
+        raise SpecProfileValidationError("Docelowa ścieżka logo wykracza poza katalog logotypów.")
+
+    # Remove any previous logo with a different extension
+    for old_ext in _ALLOWED_LOGO_EXTENSIONS:
+        if old_ext != ext:
+            old_path = (logos_dir / f"{pid}{old_ext}").resolve()
+            if old_path.parent == logos_dir and old_path.is_file():
+                old_path.unlink(missing_ok=True)
+
+    fd, tmp_name = tempfile.mkstemp(dir=logos_dir, prefix=f".{pid}.", suffix=".tmp")
+    tmp_path = Path(tmp_name)
+    try:
+        with os.fdopen(fd, "wb") as fh:
+            fh.write(content)
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.replace(tmp_path, target_path)
+    except Exception:
+        tmp_path.unlink(missing_ok=True)
+        raise
+
+    return {
+        "profile_id": pid,
+        "logo_url": f"/api/v1/spec-profiles/{pid}/logo",
+        "filename": target_path.name,
+        "size_bytes": len(content),
+    }
+
+
+def _infer_profile_aspect_ratio(rules: Dict[str, Any]) -> str:
+    """Extract or infer aspect ratio string (e.g. '16:9', '9:16', '1:1', '4:5') from profile rules."""
+    ar_vals = _extract_rule_values(rules.get("video.aspect_ratio"))
+    if ar_vals:
+        return ar_vals[0]
+    res_vals = _extract_rule_values(rules.get("video.resolution"))
+    for r in res_vals:
+        m = re.match(r"^\s*(\d+)\s*[x×]\s*(\d+)\s*$", r)
+        if m:
+            w, h = int(m.group(1)), int(m.group(2))
+            if w > 0 and h > 0:
+                from math import gcd
+
+                g = gcd(w, h)
+                return f"{w // g}:{h // g}"
+    return "16:9"
+
+
 def list_profile_options(profiles_dir: Optional[Path] = None) -> List[Dict[str, Any]]:
     """Return UI-ready ProfileOption dictionaries for all available spec profiles."""
     registry = _load_registry(profiles_dir=profiles_dir)
@@ -421,12 +541,25 @@ def list_profile_options(profiles_dir: Optional[Path] = None) -> List[Dict[str, 
 
     from engine.presenter import present_profile
 
+    base_dir = (Path(profiles_dir) if profiles_dir is not None else Path(settings.spec_profiles_dir)).resolve()
+    pub_meta_map = _load_publisher_metadata_map(profiles_dir=base_dir)
+
     options: List[Dict[str, Any]] = []
     for profile_id in registry.list_ids():
         try:
             loaded = registry.get(profile_id)
-            option = present_profile(loaded.profile)
-            options.append(option.model_dump(mode="json"))
+            profile = loaded.profile
+            option_dict = present_profile(profile).model_dump(mode="json")
+            dumped = profile.model_dump(mode="json")
+            rules = dumped.get("rules") or {}
+            pub_meta = getattr(profile, "metadata", None)
+            if pub_meta is None:
+                pub_meta = pub_meta_map.get(profile_id) or {}
+            option_dict["logo_url"] = get_profile_logo_url(profile_id, profiles_dir=base_dir)
+            option_dict["is_custom"] = (base_dir / f"{profile_id}.yaml").is_file()
+            option_dict["metadata"] = pub_meta if isinstance(pub_meta, dict) else {}
+            option_dict["aspect_ratio"] = _infer_profile_aspect_ratio(rules)
+            options.append(option_dict)
         except Exception as exc:
             logger.warning(f"⚠️ Skipping invalid profile '{profile_id}': {type(exc).__name__}")
     return options
@@ -462,11 +595,15 @@ def get_profile_details(profile_id: str, profiles_dir: Optional[Path] = None) ->
     if pub_meta is None:
         pub_meta = _load_publisher_metadata_map(profiles_dir=profiles_dir).get(profile_id) or {}
 
+    base_dir = (Path(profiles_dir) if profiles_dir is not None else Path(settings.spec_profiles_dir)).resolve()
     return {
         **option,
         "source_url": (dumped.get("source") or {}).get("url") or "",
         "review_by": (dumped.get("review") or {}).get("reviewed_on") or "",
         "metadata": pub_meta if isinstance(pub_meta, dict) else {},
+        "logo_url": get_profile_logo_url(profile_id, profiles_dir=base_dir),
+        "is_custom": (base_dir / f"{profile_id}.yaml").is_file(),
+        "aspect_ratio": _infer_profile_aspect_ratio(rules),
         "technical": {
             "resolutions": _extract_rule_values(rules.get("video.resolution")),
             "fps": _extract_rule_values(rules.get("video.fps")),
@@ -478,6 +615,535 @@ def get_profile_details(profile_id: str, profiles_dir: Optional[Path] = None) ->
             "true_peak_max": peak_rule.get("max", -1.0),
         },
     }
+
+
+_PDF_FONTS_REGISTERED = False
+_PDF_FONT_REGULAR = "Helvetica"
+_PDF_FONT_BOLD = "Helvetica-Bold"
+
+
+def _ensure_pdf_fonts() -> Tuple[str, str]:
+    """Register UTF-8 TTF fonts with Polish diacritic support once for ReportLab."""
+    global _PDF_FONTS_REGISTERED, _PDF_FONT_REGULAR, _PDF_FONT_BOLD
+    if _PDF_FONTS_REGISTERED:
+        return _PDF_FONT_REGULAR, _PDF_FONT_BOLD
+
+    from reportlab.pdfbase import pdfmetrics
+    from reportlab.pdfbase.ttfonts import TTFont
+
+    regular_candidates = [
+        Path("/System/Library/Fonts/Supplemental/Arial.ttf"),
+        Path("/Library/Fonts/Arial Unicode.ttf"),
+        Path("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"),
+        Path("/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf"),
+    ]
+    bold_candidates = [
+        Path("/System/Library/Fonts/Supplemental/Arial Bold.ttf"),
+        Path("/Library/Fonts/Arial Unicode.ttf"),
+        Path("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"),
+        Path("/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf"),
+    ]
+
+    reg_path = next((p for p in regular_candidates if p.is_file()), None)
+    bold_path = next((p for p in bold_candidates if p.is_file()), None)
+
+    if reg_path is not None:
+        try:
+            pdfmetrics.registerFont(TTFont("SpecSans", str(reg_path)))
+            _PDF_FONT_REGULAR = "SpecSans"
+            if bold_path is not None:
+                pdfmetrics.registerFont(TTFont("SpecSans-Bold", str(bold_path)))
+                _PDF_FONT_BOLD = "SpecSans-Bold"
+            else:
+                _PDF_FONT_BOLD = "SpecSans"
+        except Exception as exc:
+            logger.warning(f"⚠️ Could not register UTF-8 TTF font for PDF: {exc}")
+
+    _PDF_FONTS_REGISTERED = True
+    return _PDF_FONT_REGULAR, _PDF_FONT_BOLD
+
+
+def _publisher_brand_style(publisher_name: str, profile_id: str) -> Tuple[str, str]:
+    """Return (hex_color, monogram) for a publisher or profile_id."""
+    key = (publisher_name or profile_id or "SP").strip().lower()
+    if "youtube" in key or "yt" in key:
+        return "#DC2626", "YT"
+    if "google" in key or "pmax" in key or "dv360" in key:
+        return "#2563EB", "GG"
+    if "meta" in key or "facebook" in key or "instagram" in key or "reels" in key:
+        return "#1D4ED8", "MT"
+    if "tiktok" in key:
+        return "#0F172A", "TT"
+    if "broadcast" in key or "tv" in key or "sky" in key:
+        return "#0F766E", "TV"
+    cleaned = re.sub(r"[^a-zA-Z0-9]", "", publisher_name or profile_id)
+    monogram = (cleaned[:2] or "SP").upper()
+    return "#4F46E5", monogram
+
+
+def _parse_reference_dimensions(rules: Dict[str, Any], aspect_ratio: str) -> Tuple[int, int]:
+    """Resolve reference pixel width x height for safe-zone px calculations."""
+    res_vals = _extract_rule_values(rules.get("video.resolution"))
+    for r in res_vals:
+        m = re.match(r"^\s*(\d+)\s*[x×]\s*(\d+)\s*$", r)
+        if m:
+            w, h = int(m.group(1)), int(m.group(2))
+            if w > 0 and h > 0:
+                return w, h
+    defaults = {
+        "9:16": (1080, 1920),
+        "1:1": (1080, 1080),
+        "4:5": (1080, 1350),
+        "16:9": (1920, 1080),
+    }
+    return defaults.get(aspect_ratio, (1920, 1080))
+
+
+def _format_container_names(raw_containers: List[str]) -> str:
+    if not raw_containers:
+        return "Nieokreślony"
+    pretty: List[str] = []
+    for item in raw_containers:
+        low = item.lower()
+        if "mp4" in low and "mov" in low:
+            pretty.append("MP4 / MOV")
+        elif low == "mxf":
+            pretty.append("MXF")
+        else:
+            pretty.append(item.upper())
+    return ", ".join(dict.fromkeys(pretty))
+
+
+def _format_fps_list(raw_fps: List[str]) -> str:
+    if not raw_fps:
+        return "Nieokreślony"
+    pretty: List[str] = []
+    for item in raw_fps:
+        if item.endswith("/1"):
+            pretty.append(f"{item[:-2]} fps")
+        elif item == "30000/1001":
+            pretty.append("29.97 fps")
+        elif item == "24000/1001":
+            pretty.append("23.976 fps")
+        else:
+            pretty.append(item)
+    return ", ".join(pretty)
+
+
+def generate_profile_pdf(profile_id: str, profiles_dir: Optional[Path] = None) -> bytes:
+    """Generate a modern 1-page A4 technical specification PDF card for a spec profile."""
+    pid = _validate_profile_id(profile_id)
+    base_dir = (Path(profiles_dir) if profiles_dir is not None else Path(settings.spec_profiles_dir)).resolve()
+    registry = _load_registry(profiles_dir=base_dir)
+    if registry is None or not registry.contains(pid):
+        raise SpecProfileNotFoundError(f"Profil '{pid}' nie został znaleziony.")
+
+    from reportlab.lib import colors
+    from reportlab.lib.pagesizes import A4
+    from reportlab.lib.utils import ImageReader, simpleSplit
+    from reportlab.pdfgen import canvas
+
+    loaded = registry.get(pid)
+    profile = loaded.profile
+    dumped = profile.model_dump(mode="json")
+    rules = dumped.get("rules") or {}
+    pub_meta = getattr(profile, "metadata", None)
+    if pub_meta is None:
+        pub_meta = _load_publisher_metadata_map(profiles_dir=base_dir).get(pid) or {}
+    if not isinstance(pub_meta, dict):
+        pub_meta = {}
+
+    font_reg, font_bold = _ensure_pdf_fonts()
+    page_w, page_h = A4  # 595.27 x 841.89 pt
+    margin = 36.0
+    content_w = page_w - 2 * margin
+
+    buf = io.BytesIO()
+    c = canvas.Canvas(buf, pagesize=A4)
+    c.setTitle(f"Specyfikacja techniczna - {pid}")
+    c.setAuthor("Cradle Video Automation")
+
+    # Colors
+    c_slate_900 = colors.HexColor("#0F172A")
+    c_slate_700 = colors.HexColor("#334155")
+    c_slate_500 = colors.HexColor("#64748B")
+    c_slate_200 = colors.HexColor("#E2E8F0")
+    c_slate_100 = colors.HexColor("#F1F5F9")
+    c_slate_50 = colors.HexColor("#F8FAFC")
+    c_indigo = colors.HexColor("#4F46E5")
+    c_emerald = colors.HexColor("#10B981")
+    c_amber = colors.HexColor("#F59E0B")
+    c_sky = colors.HexColor("#0284C7")
+
+    pub_title = str(pub_meta.get("publisher_title") or "").strip()
+    pub_format = str(pub_meta.get("publisher_format_name") or "").strip()
+    brand_hex, monogram = _publisher_brand_style(pub_title, pid)
+    c_brand = colors.HexColor(brand_hex)
+
+    # ── 1. HEADER CARD ───────────────────────────────────────────────────────
+    header_h = 104.0
+    header_y = page_h - margin - header_h
+
+    c.setFillColor(c_slate_900)
+    c.roundRect(margin, header_y, content_w, header_h, 10, stroke=0, fill=1)
+    # Top accent stripe
+    c.setFillColor(c_brand)
+    c.roundRect(margin, header_y + header_h - 6, content_w, 6, 3, stroke=0, fill=1)
+
+    # Logo box (left inside header)
+    logo_box_size = 64.0
+    logo_x = margin + 16.0
+    logo_y = header_y + (header_h - logo_box_size) / 2.0 - 2.0
+    logo_path = get_profile_logo_path(pid, profiles_dir=base_dir)
+    logo_drawn = False
+
+    if logo_path is not None and logo_path.suffix.lower() in (".png", ".jpg", ".jpeg"):
+        try:
+            c.setFillColor(colors.white)
+            c.roundRect(logo_x, logo_y, logo_box_size, logo_box_size, 8, stroke=0, fill=1)
+            img_reader = ImageReader(str(logo_path))
+            iw, ih = img_reader.getSize()
+            pad = 6.0
+            avail = logo_box_size - 2 * pad
+            scale = min(avail / max(iw, 1), avail / max(ih, 1))
+            dw, dh = iw * scale, ih * scale
+            c.drawImage(
+                img_reader,
+                logo_x + (logo_box_size - dw) / 2.0,
+                logo_y + (logo_box_size - dh) / 2.0,
+                width=dw,
+                height=dh,
+                mask="auto",
+            )
+            logo_drawn = True
+        except Exception as exc:
+            logger.warning(f"⚠️ Could not embed logo image in PDF for '{pid}': {exc}")
+
+    if not logo_drawn:
+        c.setFillColor(c_brand)
+        c.roundRect(logo_x, logo_y, logo_box_size, logo_box_size, 10, stroke=0, fill=1)
+        c.setFillColor(colors.white)
+        c.setFont(font_bold, 22)
+        c.drawCentredString(logo_x + logo_box_size / 2.0, logo_y + 23.0, monogram)
+
+    # Header text
+    text_x = logo_x + logo_box_size + 16.0
+    text_max_w = content_w - (text_x - margin) - 16.0
+
+    eyebrow = pub_title.upper() if pub_title else "BAZOWA SPECYFIKACJA TECHNICZNA"
+    if pub_format:
+        eyebrow = f"{eyebrow}  •  {pub_format.upper()}"
+    c.setFillColor(colors.HexColor("#94A3B8"))
+    c.setFont(font_bold, 8.5)
+    c.drawString(text_x, header_y + header_h - 24.0, eyebrow[:85])
+
+    desc_text = str(dumped.get("description") or pid)
+    desc_lines = simpleSplit(desc_text, font_bold, 13, text_max_w)[:2]
+    c.setFillColor(colors.white)
+    c.setFont(font_bold, 13)
+    cur_y = header_y + header_h - 42.0
+    for line in desc_lines:
+        c.drawString(text_x, cur_y, line)
+        cur_y -= 16.0
+
+    # Metadata pills row at bottom of header
+    source_url = str((dumped.get("source") or {}).get("url") or "—")
+    review_by = str((dumped.get("review") or {}).get("reviewed_on") or "—")
+    version_str = str(dumped.get("version") or "1.0.0")
+    meta_line = f"ID: {pid}   |   Wersja: {version_str}   |   Przegląd: {review_by}"
+    c.setFillColor(colors.HexColor("#CBD5E1"))
+    c.setFont(font_reg, 8.5)
+    c.drawString(text_x, header_y + 22.0, meta_line[:95])
+
+    if source_url and source_url != "—":
+        c.setFillColor(colors.HexColor("#38BDF8"))
+        c.setFont(font_reg, 7.8)
+        url_display = f"Źródło: {source_url}"
+        if len(url_display) > 85:
+            url_display = url_display[:82] + "..."
+        c.drawString(text_x, header_y + 10.0, url_display)
+
+    # ── 2. TWO-COLUMN TECHNICAL PARAMETERS ───────────────────────────────────
+    col_gap = 14.0
+    col_w = (content_w - col_gap) / 2.0
+    tech_top_y = header_y - 16.0
+    tech_h = 212.0
+    tech_y = tech_top_y - tech_h
+
+    aspect_ratio = _infer_profile_aspect_ratio(rules)
+    ref_w, ref_h = _parse_reference_dimensions(rules, aspect_ratio)
+
+    dur_rule = rules.get("video.duration_s") or {}
+    if dur_rule.get("from_order"):
+        tol_f = dur_rule.get("tol_frames", 0)
+        dur_str = f"Z zamówienia (±{tol_f} kl.)"
+    elif dur_rule.get("equals") is not None:
+        dur_str = f"{dur_rule['equals']} s"
+    elif dur_rule.get("allowed"):
+        dur_str = ", ".join(f"{v} s" for v in dur_rule["allowed"])
+    else:
+        dur_str = "Dowolny"
+
+    vcodec_vals = _extract_rule_values(rules.get("video.codec"))
+    pix_vals = _extract_rule_values(rules.get("video.pix_fmt"))
+    vcodec_str = ", ".join(v.upper() for v in vcodec_vals) if vcodec_vals else "Nieokreślony"
+    if pix_vals:
+        vcodec_str += f" ({', '.join(pix_vals)})"
+
+    video_rows = [
+        ("Kontener", _format_container_names(_extract_rule_values(rules.get("container.format")))),
+        ("Kodek wideo", vcodec_str),
+        ("Rozdzielczości", ", ".join(_extract_rule_values(rules.get("video.resolution"))) or "Nieokreślona"),
+        ("Proporcje", aspect_ratio),
+        ("Klatkaż (FPS)", _format_fps_list(_extract_rule_values(rules.get("video.fps")))),
+        ("Czas trwania", dur_str),
+    ]
+
+    sr_vals = _extract_rule_values(rules.get("audio.sample_rate_hz"))
+    ch_vals = _extract_rule_values(rules.get("audio.channels"))
+    lufs_rule = rules.get("audio.loudness.integrated") or {}
+    peak_rule = rules.get("audio.true_peak_db") or {}
+
+    lufs_target = lufs_rule.get("target")
+    lufs_tol = lufs_rule.get("tol")
+    lufs_str = f"{lufs_target} LUFS (±{lufs_tol} LU)" if lufs_target is not None else "Nieokreślona"
+    peak_max = peak_rule.get("max")
+    peak_str = f"max {peak_max} dBTP" if peak_max is not None else "Nieokreślony"
+
+    audio_present_rule = rules.get("audio.present") or {}
+    audio_present_str = "Wymagane" if audio_present_rule.get("equals") is True else "Opcjonalne"
+
+    audio_rows = [
+        ("Ścieżka audio", audio_present_str),
+        ("Kodek audio", ", ".join(v.upper() for v in _extract_rule_values(rules.get("audio.codec"))) or "Nieokreślony"),
+        ("Częstotliwość", ", ".join(f"{v} Hz" for v in sr_vals) or "48000 Hz"),
+        ("Kanały", ", ".join(f"{v} (Stereo)" if str(v) == "2" else str(v) for v in ch_vals) or "2 (Stereo)"),
+        ("Głośność (R128)", lufs_str),
+        ("True Peak", peak_str),
+    ]
+
+    def _draw_param_card(x: float, title: str, accent: Any, rows: List[Tuple[str, str]]) -> None:
+        c.setFillColor(c_slate_50)
+        c.setStrokeColor(c_slate_200)
+        c.setLineWidth(1)
+        c.roundRect(x, tech_y, col_w, tech_h, 8, stroke=1, fill=1)
+
+        # Card header bar
+        c.setFillColor(colors.white)
+        c.roundRect(x + 1, tech_y + tech_h - 32, col_w - 2, 31, 7, stroke=0, fill=1)
+        c.setStrokeColor(c_slate_200)
+        c.line(x, tech_y + tech_h - 32, x + col_w, tech_y + tech_h - 32)
+
+        c.setFillColor(accent)
+        c.circle(x + 14, tech_y + tech_h - 16, 4, stroke=0, fill=1)
+        c.setFillColor(c_slate_900)
+        c.setFont(font_bold, 10.5)
+        c.drawString(x + 24, tech_y + tech_h - 20, title)
+
+        row_y = tech_y + tech_h - 54
+        row_step = 28.0
+        for idx, (label, val) in enumerate(rows):
+            if idx > 0:
+                c.setStrokeColor(c_slate_200)
+                c.setLineWidth(0.5)
+                c.line(x + 12, row_y + 18, x + col_w - 12, row_y + 18)
+            c.setFillColor(c_slate_500)
+            c.setFont(font_reg, 8.5)
+            c.drawString(x + 12, row_y + 4, label)
+
+            c.setFillColor(c_slate_900)
+            c.setFont(font_bold, 8.8)
+            val_lines = simpleSplit(val, font_bold, 8.8, col_w - 115)
+            c.drawRightString(x + col_w - 12, row_y + 4, val_lines[0] if val_lines else val)
+            if len(val_lines) > 1:
+                c.setFont(font_reg, 7.5)
+                c.drawRightString(x + col_w - 12, row_y - 6, val_lines[1])
+            row_y -= row_step
+
+    _draw_param_card(margin, "Obraz i Kontener", c_indigo, video_rows)
+    _draw_param_card(margin + col_w + col_gap, "Audio i Głośność", c_emerald, audio_rows)
+
+    # ── 3. SAFE ZONES VECTOR DIAGRAM + TABLE ─────────────────────────────────
+    sz_top_y = tech_y - 16.0
+    footer_h = 28.0
+    sz_y = margin + footer_h + 10.0
+    sz_h = sz_top_y - sz_y
+
+    c.setFillColor(colors.white)
+    c.setStrokeColor(c_slate_200)
+    c.setLineWidth(1)
+    c.roundRect(margin, sz_y, content_w, sz_h, 8, stroke=1, fill=1)
+
+    c.setFillColor(c_slate_900)
+    c.setFont(font_bold, 11)
+    c.drawString(margin + 14, sz_top_y - 22, f"Safe Zones i Kadrowanie ({aspect_ratio} — {ref_w}×{ref_h} px)")
+    c.setStrokeColor(c_slate_200)
+    c.line(margin, sz_top_y - 32, margin + content_w, sz_top_y - 32)
+
+    # Left: Aspect-ratio vector canvas
+    diag_area_x = margin + 16.0
+    diag_area_y = sz_y + 26.0
+    diag_area_w = 210.0
+    diag_area_h = sz_h - 72.0
+
+    ratio_val = ref_w / max(ref_h, 1)
+    if diag_area_w / max(diag_area_h, 1) > ratio_val:
+        frame_h = diag_area_h
+        frame_w = frame_h * ratio_val
+    else:
+        frame_w = diag_area_w
+        frame_h = frame_w / ratio_val
+
+    frame_x = diag_area_x + (diag_area_w - frame_w) / 2.0
+    frame_y = diag_area_y + (diag_area_h - frame_h) / 2.0
+
+    # Outer video frame
+    c.setFillColor(c_slate_900)
+    c.setStrokeColor(c_slate_700)
+    c.setLineWidth(1.2)
+    c.rect(frame_x, frame_y, frame_w, frame_h, stroke=1, fill=1)
+
+    # Subtle center crosshair
+    c.saveState()
+    c.setStrokeColor(colors.HexColor("#334155"))
+    c.setLineWidth(0.5)
+    c.setDash(2, 3)
+    c.line(frame_x + frame_w / 2.0, frame_y, frame_x + frame_w / 2.0, frame_y + frame_h)
+    c.line(frame_x, frame_y + frame_h / 2.0, frame_x + frame_w, frame_y + frame_h / 2.0)
+    c.restoreState()
+
+    safe_zones = dumped.get("safe_zones") or []
+    for idx, zone in enumerate(safe_zones):
+        if not isinstance(zone, dict):
+            continue
+        z_name = str(zone.get("name") or f"zone_{idx + 1}")
+        is_margin = "top_pct" in zone
+
+        if is_margin:
+            top_p = float(zone.get("top_pct", 0.0))
+            bot_p = float(zone.get("bottom_pct", 0.0))
+            left_p = float(zone.get("left_pct", 0.0))
+            right_p = float(zone.get("right_pct", 0.0))
+
+            zx = frame_x + (left_p / 100.0) * frame_w
+            zw = max(0.0, frame_w * (1.0 - (left_p + right_p) / 100.0))
+            zy = frame_y + (bot_p / 100.0) * frame_h
+            zh = max(0.0, frame_h * (1.0 - (top_p + bot_p) / 100.0))
+
+            stroke_col = c_emerald if "title" in z_name.lower() else c_sky
+            c.saveState()
+            c.setStrokeColor(stroke_col)
+            c.setLineWidth(1.4)
+            c.setDash(4, 3)
+            c.rect(zx, zy, zw, zh, stroke=1, fill=0)
+            c.setFillColor(stroke_col)
+            c.setFont(font_bold, 6.8)
+            c.drawString(zx + 3, zy + zh - 9, z_name)
+            c.restoreState()
+        else:
+            xp = float(zone.get("x_pct", 0.0))
+            yp = float(zone.get("y_pct", 0.0))
+            wp = float(zone.get("w_pct", 0.0))
+            hp = float(zone.get("h_pct", 0.0))
+
+            zx = frame_x + (xp / 100.0) * frame_w
+            zw = (wp / 100.0) * frame_w
+            zh = (hp / 100.0) * frame_h
+            # ReportLab Y=0 is bottom; spec y_pct=0 is top
+            zy = frame_y + frame_h - ((yp + hp) / 100.0) * frame_h
+
+            c.saveState()
+            c.setFillColor(c_amber)
+            c.setFillAlpha(0.24)
+            c.setStrokeColor(c_amber)
+            c.setLineWidth(1.0)
+            c.rect(zx, zy, zw, zh, stroke=1, fill=1)
+            c.setFillAlpha(1.0)
+            c.setFillColor(colors.HexColor("#FDE68A"))
+            c.setFont(font_bold, 6.8)
+            c.drawString(zx + 4, zy + 4, z_name)
+            c.restoreState()
+
+    # Legend under diagram
+    c.setFont(font_reg, 7.5)
+    c.setFillColor(c_slate_500)
+    c.drawCentredString(
+        diag_area_x + diag_area_w / 2.0,
+        sz_y + 10.0,
+        "Przerywana: strefa bezpieczna  |  Wypełnienie: nakładka UI/CTA",
+    )
+
+    # Right: Coordinates table (% and px)
+    tbl_x = diag_area_x + diag_area_w + 18.0
+    tbl_w = (margin + content_w - 14.0) - tbl_x
+    tbl_top = sz_top_y - 44.0
+
+    # Table header
+    c.setFillColor(c_slate_100)
+    c.roundRect(tbl_x, tbl_top - 20, tbl_w, 20, 4, stroke=0, fill=1)
+    c.setFillColor(c_slate_700)
+    c.setFont(font_bold, 8)
+    c.drawString(tbl_x + 6, tbl_top - 13, "Strefa")
+    c.drawString(tbl_x + 86, tbl_top - 13, "Współrzędne (%)")
+    c.drawString(tbl_x + 182, tbl_top - 13, f"Piksele ({ref_w}×{ref_h})")
+
+    row_y = tbl_top - 36.0
+    if not safe_zones:
+        c.setFillColor(c_slate_500)
+        c.setFont(font_reg, 8.5)
+        c.drawString(tbl_x + 6, row_y, "Brak zdefiniowanych stref safe zones dla tego profilu.")
+    else:
+        for zone in safe_zones[:7]:
+            if not isinstance(zone, dict):
+                continue
+            z_name = str(zone.get("name") or "zone")
+            if "top_pct" in zone:
+                tp = float(zone.get("top_pct", 0.0))
+                bp = float(zone.get("bottom_pct", 0.0))
+                lp = float(zone.get("left_pct", 0.0))
+                rp = float(zone.get("right_pct", 0.0))
+                pct_str = f"T:{tp:g}% B:{bp:g}% L:{lp:g}% R:{rp:g}%"
+                px_str = (
+                    f"T:{round(tp / 100 * ref_h)} B:{round(bp / 100 * ref_h)} "
+                    f"L:{round(lp / 100 * ref_w)} R:{round(rp / 100 * ref_w)}"
+                )
+            else:
+                xp = float(zone.get("x_pct", 0.0))
+                yp = float(zone.get("y_pct", 0.0))
+                wp = float(zone.get("w_pct", 0.0))
+                hp = float(zone.get("h_pct", 0.0))
+                pct_str = f"X:{xp:g}% Y:{yp:g}% {wp:g}×{hp:g}%"
+                px_str = (
+                    f"X:{round(xp / 100 * ref_w)} Y:{round(yp / 100 * ref_h)} "
+                    f"{round(wp / 100 * ref_w)}×{round(hp / 100 * ref_h)}"
+                )
+
+            c.setFillColor(c_slate_900)
+            c.setFont(font_bold, 8)
+            c.drawString(tbl_x + 6, row_y, z_name[:16])
+
+            c.setFillColor(c_slate_700)
+            c.setFont(font_reg, 7.6)
+            c.drawString(tbl_x + 86, row_y, pct_str)
+            c.drawString(tbl_x + 182, row_y, px_str)
+
+            c.setStrokeColor(c_slate_200)
+            c.setLineWidth(0.5)
+            c.line(tbl_x, row_y - 7, tbl_x + tbl_w, row_y - 7)
+            row_y -= 24.0
+
+    # ── 4. FOOTER ────────────────────────────────────────────────────────────
+    sha_short = (getattr(loaded, "sha256", "") or "")[:12]
+    gen_ts = datetime.now().strftime("%Y-%m-%d %H:%M")
+    c.setFillColor(c_slate_500)
+    c.setFont(font_reg, 7.5)
+    c.drawString(margin, margin + 8, f"Cradle Video Automation  •  Karta specyfikacji technicznej  •  Wygenerowano: {gen_ts}")
+    if sha_short:
+        c.drawRightString(margin + content_w, margin + 8, f"SHA-256: {sha_short}")
+
+    c.showPage()
+    c.save()
+    return buf.getvalue()
 
 
 def _apply_list_rule_override(
@@ -512,17 +1178,7 @@ def create_custom_profile(payload: Dict[str, Any], profiles_dir: Optional[Path] 
     if not isinstance(payload, dict):
         raise SpecProfileValidationError("Payload musi być obiektem JSON.")
 
-    raw_profile_id = payload.get("profile_id")
-    if not isinstance(raw_profile_id, str) or not raw_profile_id.strip():
-        raise SpecProfileValidationError("Pole 'profile_id' jest wymagane.")
-
-    profile_id = raw_profile_id.strip()
-    if "/" in profile_id or "\\" in profile_id or ".." in profile_id:
-        raise SpecProfileValidationError("Niedozwolone znaki ścieżki w 'profile_id'.")
-    if not _PROFILE_ID_RE.fullmatch(profile_id):
-        raise SpecProfileValidationError(
-            "Nieprawidłowy format 'profile_id' (dozwolone: małe litery, cyfry, '.', '_', '-', długość 3-64, np. 'google.pmax.vertical')."
-        )
+    profile_id = _validate_profile_id(payload.get("profile_id"))
 
     base_dir = (
         Path(profiles_dir) if profiles_dir is not None else Path(settings.spec_profiles_dir)

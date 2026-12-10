@@ -264,6 +264,38 @@ class CompareAPI {
     return response.json();
   }
 
+  async uploadSpecProfileLogo(
+    profileId: string,
+    file: File
+  ): Promise<{ profile_id: string; logo_url: string; filename: string; size_bytes: number }> {
+    const formData = new FormData();
+    formData.append("file", file);
+
+    const response = await fetch(
+      `${API_BASE_URL}/spec-profiles/${encodeURIComponent(profileId)}/logo`,
+      {
+        method: "POST",
+        body: formData,
+      }
+    );
+    if (!response.ok) {
+      const errorData = await response.json().catch(() => null);
+      throw new Error(errorData?.detail || "Failed to upload publisher logo");
+    }
+    return response.json();
+  }
+
+  async downloadSpecProfilePdf(profileId: string): Promise<Blob> {
+    const response = await fetch(
+      `${API_BASE_URL}/spec-profiles/${encodeURIComponent(profileId)}/pdf`
+    );
+    if (!response.ok) {
+      const errorData = await response.json().catch(() => null);
+      throw new Error(errorData?.detail || "Failed to generate spec profile PDF");
+    }
+    return response.blob();
+  }
+
   async autoPairJob(
     cradleId: string,
     options?: { specProfileId?: string; expectedDurationS?: number }

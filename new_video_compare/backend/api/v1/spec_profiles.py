@@ -4,16 +4,20 @@ Exposes available technical specification profiles from spec-qa-engine.
 """
 
 from typing import Any, Dict, List
-from fastapi import APIRouter, Body, HTTPException, status
+from fastapi import APIRouter, Body, File, HTTPException, Response, UploadFile, status
+from fastapi.responses import FileResponse
 
 from services.spec_qa_service import (
     SpecProfileConflictError,
     SpecProfileNotFoundError,
     SpecProfileValidationError,
     create_custom_profile,
+    generate_profile_pdf,
     get_profile_details,
+    get_profile_logo_path,
     list_profile_options,
     reload_registry,
+    save_profile_logo,
 )
 
 router = APIRouter(prefix="/spec-profiles", tags=["Spec Profiles"])
@@ -48,3 +52,61 @@ async def post_spec_profile(payload: Dict[str, Any] = Body(...)) -> Dict[str, An
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
     except SpecProfileNotFoundError as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+
+
+@router.post("/{profile_id}/logo", response_model=Dict[str, Any])
+async def post_spec_profile_logo(
+    profile_id: str,
+    file: UploadFile = File(...),
+) -> Dict[str, Any]:
+    """Upload a publisher logo (.png, .jpg, .jpeg, .svg up to 2 MB) for a spec profile."""
+    try:
+        # Read up to 2 MB + 1 byte to enforce size limit before buffering arbitrarily large files
+        content = await file.read(2 * 1024 * 1024 + 1)
+        return save_profile_logo(profile_id, file.filename or "", content)
+    except SpecProfileValidationError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+    except SpecProfileNotFoundError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+
+
+@router.get("/{profile_id}/logo")
+async def get_spec_profile_logo(profile_id: str) -> FileResponse:
+    """Serve the uploaded publisher logo image for a spec profile."""
+    try:
+        logo_path = get_profile_logo_path(profile_id)
+    except SpecProfileValidationError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+
+    if logo_path is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Brak logo dla profilu '{profile_id}'.")
+
+    media_types = {
+        ".png": "image/png",
+        ".jpg": "image/jpeg",
+        ".jpeg": "image/jpeg",
+        ".svg": "image/svg+xml",
+    }
+    return FileResponse(
+        path=logo_path,
+        media_type=media_types.get(logo_path.suffix.lower(), "application/octet-stream"),
+    )
+
+
+@router.get("/{profile_id}/pdf")
+async def get_spec_profile_pdf(profile_id: str) -> Response:
+    """Generate and download an A4 technical specification PDF card for a spec profile."""
+    try:
+        pdf_bytes = generate_profile_pdf(profile_id)
+    except SpecProfileValidationError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+    except SpecProfileNotFoundError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+
+    return Response(
+        content=pdf_bytes,
+        media_type="application/pdf",
+        headers={
+            "Content-Disposition": f'attachment; filename="{profile_id}_spec.pdf"',
+        },
+    )

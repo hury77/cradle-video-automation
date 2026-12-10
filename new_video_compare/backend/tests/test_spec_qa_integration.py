@@ -618,3 +618,125 @@ def test_comparison_job_response_and_results_extract_publisher_safely(tmp_path):
         app.dependency_overrides.pop(get_db, None)
 
 
+def test_spec_profile_logo_upload_get_and_validation(tmp_path, monkeypatch):
+    import io
+    import shutil
+    from PIL import Image
+
+    src_profiles = Path(spec_qa_service.settings.spec_profiles_dir)
+    if (src_profiles / "video").is_dir():
+        shutil.copytree(src_profiles / "video", tmp_path / "video")
+    monkeypatch.setattr(spec_qa_service.settings, "spec_profiles_dir", tmp_path)
+    spec_qa_service.reload_registry(profiles_dir=tmp_path)
+
+    created = spec_qa_service.create_custom_profile(
+        {
+            "base_profile_id": "social.vertical.1080p",
+            "profile_id": "meta.reels.custom",
+            "description": "Meta Reels Pionowe 9:16",
+            "publisher_title": "Meta",
+            "publisher_format_name": "Reels",
+        },
+        profiles_dir=tmp_path,
+    )
+    assert created["profile_id"] == "meta.reels.custom"
+
+    img_buf = io.BytesIO()
+    Image.new("RGBA", (32, 32), color=(30, 64, 175, 255)).save(img_buf, format="PNG")
+    png_bytes = img_buf.getvalue()
+
+    with TestClient(app) as client:
+        # Upload PNG logo
+        resp_up = client.post(
+            "/api/v1/spec-profiles/meta.reels.custom/logo",
+            files={"file": ("meta_logo.png", png_bytes, "image/png")},
+        )
+        assert resp_up.status_code == 200
+        assert resp_up.json()["logo_url"] == "/api/v1/spec-profiles/meta.reels.custom/logo"
+
+        # Fetch logo
+        resp_get = client.get("/api/v1/spec-profiles/meta.reels.custom/logo")
+        assert resp_get.status_code == 200
+        assert resp_get.headers["content-type"].startswith("image/png")
+        assert resp_get.content == png_bytes
+
+        # Detail & list include logo_url and is_custom
+        resp_detail = client.get("/api/v1/spec-profiles/meta.reels.custom")
+        assert resp_detail.status_code == 200
+        assert resp_detail.json()["logo_url"] == "/api/v1/spec-profiles/meta.reels.custom/logo"
+        assert resp_detail.json()["is_custom"] is True
+
+        # Validation: unsupported extension
+        resp_bad_ext = client.post(
+            "/api/v1/spec-profiles/meta.reels.custom/logo",
+            files={"file": ("logo.txt", b"hello", "text/plain")},
+        )
+        assert resp_bad_ext.status_code == 422
+
+        # Validation: > 2 MB
+        resp_too_big = client.post(
+            "/api/v1/spec-profiles/meta.reels.custom/logo",
+            files={"file": ("big.png", b"x" * (2 * 1024 * 1024 + 10), "image/png")},
+        )
+        assert resp_too_big.status_code == 422
+
+        # 404 for unknown profile
+        resp_missing = client.post(
+            "/api/v1/spec-profiles/unknown.profile.id/logo",
+            files={"file": ("meta_logo.png", png_bytes, "image/png")},
+        )
+        assert resp_missing.status_code == 404
+
+
+def test_spec_profile_pdf_generation_with_safe_zones_and_polish_chars(tmp_path, monkeypatch):
+    import io
+    import shutil
+    from PIL import Image
+
+    src_profiles = Path(spec_qa_service.settings.spec_profiles_dir)
+    if (src_profiles / "video").is_dir():
+        shutil.copytree(src_profiles / "video", tmp_path / "video")
+    monkeypatch.setattr(spec_qa_service.settings, "spec_profiles_dir", tmp_path)
+    spec_qa_service.reload_registry(profiles_dir=tmp_path)
+
+    spec_qa_service.create_custom_profile(
+        {
+            "base_profile_id": "social.vertical.1080p",
+            "profile_id": "tiktok.pl.vertical",
+            "description": "Specyfikacja TikTok Polska — Żółć gęślą jaźń (9:16, 1080×1920)",
+            "publisher_title": "TikTok",
+            "publisher_format_name": "In-Feed Pionowy",
+            "source_url": "https://ads.tiktok.com/help/article/video-specs",
+            "review_by": "2026-12-31",
+            "safe_zones": [
+                {"name": "title_safe", "top_pct": 14.0, "bottom_pct": 22.0, "left_pct": 6.0, "right_pct": 12.0},
+                {"name": "cta_overlay", "x_pct": 0.0, "y_pct": 78.0, "w_pct": 100.0, "h_pct": 22.0},
+            ],
+        },
+        profiles_dir=tmp_path,
+    )
+
+    img_buf = io.BytesIO()
+    Image.new("RGB", (64, 64), color=(15, 23, 42)).save(img_buf, format="PNG")
+    spec_qa_service.save_profile_logo("tiktok.pl.vertical", "tt.png", img_buf.getvalue(), profiles_dir=tmp_path)
+
+    with TestClient(app) as client:
+        # Custom profile with logo + Polish chars + safe_zones
+        resp_pdf = client.get("/api/v1/spec-profiles/tiktok.pl.vertical/pdf")
+        assert resp_pdf.status_code == 200
+        assert resp_pdf.headers["content-type"].startswith("application/pdf")
+        assert 'filename="tiktok.pl.vertical_spec.pdf"' in resp_pdf.headers.get("content-disposition", "")
+        assert resp_pdf.content.startswith(b"%PDF-")
+        assert len(resp_pdf.content) > 2000
+
+        # Base profile without logo (uses vector monogram)
+        resp_base_pdf = client.get("/api/v1/spec-profiles/social.vertical.1080p/pdf")
+        assert resp_base_pdf.status_code == 200
+        assert resp_base_pdf.content.startswith(b"%PDF-")
+
+        # 404 for non-existent profile (PDF & logo)
+        assert client.get("/api/v1/spec-profiles/nonexistent.profile.v1/pdf").status_code == 404
+        assert client.get("/api/v1/spec-profiles/nonexistent.profile.v1/logo").status_code == 404
+
+
+
