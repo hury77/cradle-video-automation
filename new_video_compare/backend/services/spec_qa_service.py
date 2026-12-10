@@ -14,7 +14,7 @@ import shutil
 import sys
 import tempfile
 import threading
-from datetime import date, datetime
+from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -26,6 +26,7 @@ from config import settings
 logger = logging.getLogger(__name__)
 
 _REGISTRY_LOCK = threading.Lock()
+_OBSERVED_META_LOCK = threading.Lock()
 _REGISTRY_CACHE: Dict[str, Any] = {
     "dir": None,
     "signature": None,
@@ -39,6 +40,7 @@ _RE_CRADLE_DIM_DURATION = re.compile(r"(?:^|[_\-\s])0*(\d+(?:\.\d+)?)s(?:[_\-\s]
 _RE_CRADLE_DIM_RES = re.compile(r"(\d{3,4})\s*[x×]\s*(\d{3,4})", re.IGNORECASE)
 _PROFILE_ID_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{2,63}$")
 _PUBLISHER_META_FILENAME = "publisher_metadata.json"
+_OBSERVED_PUBLISHERS_FILENAME = "observed_cradle_publishers.json"
 _LOGOS_SUBDIR = "logos"
 _ALLOWED_LOGO_EXTENSIONS = (".png", ".jpg", ".jpeg", ".svg")
 _MAX_LOGO_SIZE_BYTES = 2 * 1024 * 1024  # 2 MB
@@ -230,6 +232,101 @@ def _aspect_matches(aspect_str: str, width: int, height: int) -> bool:
     return aw > 0 and ah > 0 and width * ah == height * aw
 
 
+def _extract_profile_aspect_and_res(
+    loaded: Any, meta: Dict[str, Any]
+) -> Tuple[List[str], List[str]]:
+    """Extract normalized aspect ratios and resolutions from profile metadata or rules."""
+    aspects = _norm_meta_values(meta.get("aspect_ratio"))
+    resolutions = _norm_meta_values(meta.get("dimensions"))
+    profile = getattr(loaded, "profile", None)
+    if profile is not None and hasattr(profile, "model_dump"):
+        try:
+            dumped = profile.model_dump(mode="json")
+            if isinstance(dumped, dict):
+                rules = dumped.get("rules") or {}
+                if not aspects:
+                    inferred = _infer_profile_aspect_ratio(rules)
+                    if inferred:
+                        aspects = [inferred.strip().lower()]
+                if not resolutions:
+                    resolutions = [
+                        r.strip().lower()
+                        for r in _extract_rule_values(rules.get("video.resolution"))
+                        if isinstance(r, str) and r.strip()
+                    ]
+        except Exception:
+            pass
+    return aspects, resolutions
+
+
+def _record_observed_cradle_metadata(
+    cradle_meta: Optional[Dict[str, Any]],
+    profiles_dir: Optional[Path] = None,
+) -> None:
+    """
+    Passively record unique non-empty (publisher_title, publisher_format_name, dimensions)
+    combinations observed in Cradle metadata into observed_cradle_publishers.json.
+    """
+    if not isinstance(cradle_meta, dict) or not cradle_meta:
+        return
+
+    pub_title = str(cradle_meta.get("publisher_title") or "").strip()
+    pub_format = str(cradle_meta.get("publisher_format_name") or "").strip()
+    dimensions = str(cradle_meta.get("dimensions") or "").strip()
+    if not (pub_title or pub_format or dimensions):
+        return
+
+    try:
+        target_dir = (
+            Path(profiles_dir) if profiles_dir is not None else Path(settings.spec_profiles_dir)
+        ).resolve()
+        if not target_dir.is_dir():
+            return
+
+        obs_path = target_dir / _OBSERVED_PUBLISHERS_FILENAME
+        combo_key = f"{pub_title}||{pub_format}||{dimensions}"
+        now_iso = datetime.now(timezone.utc).isoformat()
+
+        with _OBSERVED_META_LOCK:
+            existing: Dict[str, Any] = {}
+            if obs_path.is_file():
+                try:
+                    loaded = json.loads(obs_path.read_text(encoding="utf-8"))
+                    if isinstance(loaded, dict):
+                        existing = loaded
+                except Exception:
+                    existing = {}
+
+            entry = existing.get(combo_key)
+            if not isinstance(entry, dict):
+                entry = {
+                    "publisher_title": pub_title,
+                    "publisher_format_name": pub_format,
+                    "dimensions": dimensions,
+                    "count": 0,
+                    "last_seen": now_iso,
+                }
+            entry["count"] = int(entry.get("count") or 0) + 1
+            entry["last_seen"] = now_iso
+            existing[combo_key] = entry
+
+            fd, tmp_name = tempfile.mkstemp(
+                dir=target_dir, prefix=".observed_cradle_publishers.", suffix=".tmp"
+            )
+            tmp_path = Path(tmp_name)
+            try:
+                with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                    json.dump(existing, fh, indent=2, ensure_ascii=False)
+                    fh.flush()
+                    os.fsync(fh.fileno())
+                os.replace(tmp_path, obs_path)
+            except Exception:
+                tmp_path.unlink(missing_ok=True)
+                raise
+    except Exception as exc:
+        logger.debug(f"Could not record observed Cradle metadata: {exc}")
+
+
 def _match_dedicated_publisher_profile(
     registry: Any,
     cradle_meta: Dict[str, Any],
@@ -237,8 +334,9 @@ def _match_dedicated_publisher_profile(
     eff_height: Optional[int],
 ) -> Tuple[Optional[str], bool]:
     """
-    Match a dedicated publisher profile from registry using profile.metadata.
-    Returns (profile_id, is_ambiguous). Fail-closed when multiple profiles tie.
+    Match a dedicated publisher profile from registry using profile.metadata
+    and publisher_metadata.json (including publisher_aliases and aspect/dimension tie-breaking).
+    Returns (profile_id, is_ambiguous). Fail-closed when multiple profiles still tie.
     """
     if registry is None or not cradle_meta:
         return None, False
@@ -254,7 +352,7 @@ def _match_dedicated_publisher_profile(
     pub_meta_map = _load_publisher_metadata_map()
 
     best_score = -1
-    winners: List[str] = []
+    winners: List[Tuple[str, Any, Dict[str, Any]]] = []
 
     for profile_id in registry.list_ids():
         try:
@@ -268,10 +366,14 @@ def _match_dedicated_publisher_profile(
             continue
 
         meta_titles = _norm_meta_values(meta.get("publisher_title"))
-        if not meta_titles or pub_title not in meta_titles:
+        meta_aliases = _norm_meta_values(meta.get("publisher_aliases"))
+        if pub_title in meta_titles:
+            score = 2
+        elif pub_title in meta_aliases:
+            score = 1
+        else:
             continue
 
-        score = 1
         meta_formats = _norm_meta_values(meta.get("publisher_format_name"))
         if meta_formats:
             if not pub_format or pub_format not in meta_formats:
@@ -295,14 +397,38 @@ def _match_dedicated_publisher_profile(
 
         if score > best_score:
             best_score = score
-            winners = [profile_id]
+            winners = [(profile_id, loaded, meta)]
         elif score == best_score:
-            winners.append(profile_id)
+            winners.append((profile_id, loaded, meta))
 
     if len(winners) == 1:
-        return winners[0], False
+        return winners[0][0], False
+
     if len(winners) > 1:
+        if eff_width and eff_height:
+            aspect_winners: List[Tuple[str, Any, Dict[str, Any], List[str]]] = []
+            for pid, loaded, meta in winners:
+                prof_aspects, prof_res = _extract_profile_aspect_and_res(loaded, meta)
+                if prof_aspects and any(_aspect_matches(a, eff_width, eff_height) for a in prof_aspects):
+                    aspect_winners.append((pid, loaded, meta, prof_res))
+
+            if not aspect_winners:
+                return None, False
+            if len(aspect_winners) == 1:
+                return aspect_winners[0][0], False
+
+            dim_candidates = {d for d in (cradle_dims, res_str) if d}
+            if dim_candidates:
+                res_winners = [
+                    pid
+                    for pid, _, _, prof_res in aspect_winners
+                    if prof_res and (dim_candidates & set(prof_res))
+                ]
+                if len(res_winners) == 1:
+                    return res_winners[0], False
+
         return None, True
+
     return None, False
 
 
@@ -322,6 +448,7 @@ def infer_spec_params(
     name = original_name or ""
     name_lower = name.lower()
     meta = cradle_meta if isinstance(cradle_meta, dict) else {}
+    _record_observed_cradle_metadata(meta)
 
     # 1. Duration cascade: Cradle Dimensions first (ignoring 0), then filename fallback
     cradle_dims_raw = meta.get("dimensions")
@@ -1170,7 +1297,11 @@ def _apply_list_rule_override(
     rules[rule_key] = rule
 
 
-def create_custom_profile(payload: Dict[str, Any], profiles_dir: Optional[Path] = None) -> Dict[str, Any]:
+def create_custom_profile(
+    payload: Dict[str, Any],
+    profiles_dir: Optional[Path] = None,
+    publisher_aliases: Optional[List[str]] = None,
+) -> Dict[str, Any]:
     """
     Clone a base spec profile, apply custom overrides, validate against Profile schema,
     write atomically to disk, reload registry, and return the new ProfileOption dict.
@@ -1232,12 +1363,34 @@ def create_custom_profile(payload: Dict[str, Any], profiles_dir: Optional[Path] 
     raw_meta = payload.get("metadata") if isinstance(payload.get("metadata"), dict) else {}
     pub_title = raw_meta.get("publisher_title") if raw_meta.get("publisher_title") is not None else payload.get("publisher_title")
     pub_format = raw_meta.get("publisher_format_name") if raw_meta.get("publisher_format_name") is not None else payload.get("publisher_format_name")
+    raw_aliases = (
+        publisher_aliases
+        if publisher_aliases is not None
+        else (
+            raw_meta.get("publisher_aliases")
+            if raw_meta.get("publisher_aliases") is not None
+            else payload.get("publisher_aliases")
+        )
+    )
 
-    meta_dict: Dict[str, str] = {}
+    meta_dict: Dict[str, Any] = {}
     if isinstance(pub_title, str) and pub_title.strip():
         meta_dict["publisher_title"] = pub_title.strip()
     if isinstance(pub_format, str) and pub_format.strip():
         meta_dict["publisher_format_name"] = pub_format.strip()
+    if raw_aliases is not None:
+        if not isinstance(raw_aliases, (list, tuple)):
+            raise SpecProfileValidationError("Pole 'publisher_aliases' musi być listą tekstów.")
+        cleaned_aliases: List[str] = []
+        seen_aliases = set()
+        for item in raw_aliases:
+            if isinstance(item, str) and item.strip():
+                alias = item.strip()
+                if alias.lower() not in seen_aliases:
+                    seen_aliases.add(alias.lower())
+                    cleaned_aliases.append(alias)
+        if cleaned_aliases:
+            meta_dict["publisher_aliases"] = cleaned_aliases
 
     if meta_dict and "metadata" in Profile.model_fields:
         cloned["metadata"] = meta_dict
@@ -1343,6 +1496,8 @@ def create_custom_profile(payload: Dict[str, Any], profiles_dir: Optional[Path] 
             header_comments.append(f"# publisher_title: {meta_dict['publisher_title']}")
         if "publisher_format_name" in meta_dict:
             header_comments.append(f"# publisher_format_name: {meta_dict['publisher_format_name']}")
+        if "publisher_aliases" in meta_dict:
+            header_comments.append(f"# publisher_aliases: {', '.join(meta_dict['publisher_aliases'])}")
 
     yaml_text = ("\n".join(header_comments) + "\n" + yaml_body) if header_comments else yaml_body
 

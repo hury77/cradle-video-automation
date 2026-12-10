@@ -1,0 +1,278 @@
+version: "1.0"
+wave: "wave1-pan-emea-digital-social"
+logos_dir: "emea_logos"
+
+profiles:
+  - profile_id: "google.youtube.instream.16x9"
+    base_profile_id: "digital.olv.16x9"
+    description: "YouTube In-Stream 16:9 (1080p/720p, H.264/AAC, -14.0 ± 1.5 LUFS, Skip Ad / CTA safe zones)"
+    publisher_title: "Google"
+    publisher_aliases:
+      - "YouTube"
+      - "Google Ads"
+    logo: "youtube.png"
+    source_url: "https://support.google.com/youtube/answer/1722171"
+    loudness_target: -14.0
+    loudness_tol: 1.5
+    true_peak_max: -1.0
+    safe_zones:
+      - name: "youtube_instream_safe"
+        top_pct: 6.0
+        bottom_pct: 15.0
+        left_pct: 5.0
+        right_pct: 5.0
+      - name: "youtube_skip_ad_cta"
+        x_pct: 70.0
+        y_pct: 72.0
+        w_pct: 28.0
+        h_pct: 22.0
+
+  - profile_id: "google.youtube.shorts.9x16"
+    base_profile_id: "social.vertical.1080p"
+    description: "YouTube Shorts 9:16 (1080x1920, H.264/AAC, -14.0 ± 1.5 LUFS, Shorts UI safe zones)"
+    publisher_title: "YouTube"
+    publisher_format_name: "Shorts"
+    logo: "youtube.png"
+    source_url: "https://support.google.com/youtube/answer/10059070"
+    resolutions:
+      - "1080x1920"
+      - "1440x2560"
+    loudness_target: -14.0
+    loudness_tol: 1.5
+    true_peak_max: -1.0
+    safe_zones:
+      - name: "youtube_shorts_safe"
+        top_pct: 14.0
+        bottom_pct: 24.0
+        left_pct: 6.0
+        right_pct: 16.0
+      - name: "youtube_shorts_right_actions"
+        x_pct: 84.0
+        y_pct: 42.0
+        w_pct: 16.0
+        h_pct: 38.0
+
+  - profile_id: "google.pmax.vertical.9x16"
+    base_profile_id: "social.vertical.1080p"
+    description: "Google Performance Max Vertical 9:16 (1080x1920, H.264/AAC, -14.0 ± 1.5 LUFS)"
+    publisher_title: "Google"
+    publisher_format_name: "PMax Vertical"
+    publisher_aliases:
+      - "Google Ads"
+      - "Performance Max"
+    logo: "google.png"
+    source_url: "https://support.google.com/google-ads/answer/10724817"
+    resolutions:
+      - "1080x1920"
+    loudness_target: -14.0
+    loudness_tol: 1.5
+    true_peak_max: -1.0
+    safe_zones:
+      - name: "pmax_vertical_safe"
+        top_pct: 12.0
+        bottom_pct: 22.0
+        left_pct: 6.0
+        right_pct: 12.0
+
+  - profile_id: "google.pmax.landscape.16x9"
+    base_profile_id: "digital.olv.16x9"
+    description: "Google Performance Max Landscape 16:9 (1920x1080, H.264/AAC, -14.0 ± 1.5 LUFS)"
+    publisher_title: "Google"
+    publisher_format_name: "PMax Landscape"
+    publisher_aliases:
+      - "Google Ads"
+      - "Performance Max"
+    logo: "google.png"
+    source_url: "https://support.google.com/google-ads/answer/10724817"
+    loudness_target: -14.0
+    loudness_tol: 1.5
+    true_peak_max: -1.0
+    safe_zones:
+      - name: "pmax_landscape_safe"
+        top_pct: 6.0
+        bottom_pct: 14.0
+        left_pct: 5.0
+        right_pct: 5.0
+
+  - profile_id: "meta.reels.9x16"
+    base_profile_id: "social.vertical.1080p"
+    description: "Meta Reels & Stories 9:16 (1080x1920, H.264/AAC, -14.0 ± 3.0 LUFS, Reels UI safe zones)"
+    publisher_title: "Meta"
+    publisher_aliases:
+      - "Facebook"
+      - "Instagram"
+      - "IG Reels"
+      - "FB Reels"
+    logo: "meta.png"
+    source_url: "https://www.facebook.com/business/ads-guide/update/video/instagram-reels"
+    resolutions:
+      - "1080x1920"
+      - "1440x2560"
+    loudness_target: -14.0
+    loudness_tol: 3.0
+    true_peak_max: -1.0
+    safe_zones:
+      - name: "meta_reels_safe"
+        top_pct: 14.0
+        bottom_pct: 35.0
+        left_pct: 6.0
+        right_pct: 15.0
+      - name: "meta_reels_cta_bottom"
+        x_pct: 0.0
+        y_pct: 65.0
+        w_pct: 100.0
+        h_pct: 35.0
+
+  - profile_id: "meta.feed.1x1"
+    base_profile_id: "social.square.1x1"
+    description: "Meta Feed Square 1:1 (1080x1080, H.264/AAC, -14.0 ± 3.0 LUFS)"
+    publisher_title: "Meta"
+    publisher_aliases:
+      - "Facebook"
+      - "Instagram"
+    logo: "meta.png"
+    source_url: "https://www.facebook.com/business/ads-guide/update/video/facebook-feed"
+    loudness_target: -14.0
+    loudness_tol: 3.0
+    true_peak_max: -1.0
+    safe_zones:
+      - name: "meta_feed_square_safe"
+        top_pct: 5.0
+        bottom_pct: 8.0
+        left_pct: 5.0
+        right_pct: 5.0
+
+  - profile_id: "meta.feed.4x5"
+    base_profile_id: "social.portrait.4x5"
+    description: "Meta Feed Portrait 4:5 (1080x1350, H.264/AAC, -14.0 ± 3.0 LUFS)"
+    publisher_title: "Meta"
+    publisher_aliases:
+      - "Facebook"
+      - "Instagram"
+    logo: "meta.png"
+    source_url: "https://www.facebook.com/business/ads-guide/update/video/instagram-feed"
+    loudness_target: -14.0
+    loudness_tol: 3.0
+    true_peak_max: -1.0
+    safe_zones:
+      - name: "meta_feed_portrait_safe"
+        top_pct: 5.0
+        bottom_pct: 8.0
+        left_pct: 5.0
+        right_pct: 5.0
+
+  - profile_id: "meta.instream.16x9"
+    base_profile_id: "digital.olv.16x9"
+    description: "Meta In-Stream Landscape 16:9 (1920x1080, H.264/AAC, -14.0 ± 3.0 LUFS)"
+    publisher_title: "Meta"
+    publisher_aliases:
+      - "Facebook"
+      - "Instagram"
+    logo: "meta.png"
+    source_url: "https://www.facebook.com/business/ads-guide/update/video/facebook-in-stream-video"
+    loudness_target: -14.0
+    loudness_tol: 3.0
+    true_peak_max: -1.0
+    safe_zones:
+      - name: "meta_instream_safe"
+        top_pct: 5.0
+        bottom_pct: 12.0
+        left_pct: 5.0
+        right_pct: 5.0
+
+  - profile_id: "tiktok.infeed.9x16"
+    base_profile_id: "social.vertical.1080p"
+    description: "TikTok In-Feed Ads 9:16 (1080x1920, H.264/AAC, -14.0 ± 2.0 LUFS, TikTok UI safe zones)"
+    publisher_title: "TikTok"
+    logo: "tiktok.png"
+    source_url: "https://ads.tiktok.com/help/article/video-ads-specifications"
+    resolutions:
+      - "1080x1920"
+      - "720x1280"
+    loudness_target: -14.0
+    loudness_tol: 2.0
+    true_peak_max: -1.0
+    safe_zones:
+      - name: "tiktok_infeed_safe"
+        top_pct: 10.0
+        bottom_pct: 25.0
+        left_pct: 6.0
+        right_pct: 18.0
+      - name: "tiktok_right_icon_bar"
+        x_pct: 82.0
+        y_pct: 40.0
+        w_pct: 18.0
+        h_pct: 40.0
+      - name: "tiktok_bottom_caption"
+        x_pct: 0.0
+        y_pct: 75.0
+        w_pct: 100.0
+        h_pct: 25.0
+
+  - profile_id: "linkedin.video.16x9"
+    base_profile_id: "digital.olv.16x9"
+    description: "LinkedIn Video Ads 16:9 (1920x1080, H.264/AAC, -14.0 ± 1.5 LUFS)"
+    publisher_title: "LinkedIn"
+    logo: "linkedin.png"
+    source_url: "https://www.linkedin.com/help/lms/answer/a420504"
+    loudness_target: -14.0
+    loudness_tol: 1.5
+    true_peak_max: -1.0
+    safe_zones:
+      - name: "linkedin_landscape_safe"
+        top_pct: 5.0
+        bottom_pct: 10.0
+        left_pct: 5.0
+        right_pct: 5.0
+
+  - profile_id: "linkedin.video.1x1"
+    base_profile_id: "social.square.1x1"
+    description: "LinkedIn Video Ads Square 1:1 (1080x1080, H.264/AAC, -14.0 ± 1.5 LUFS)"
+    publisher_title: "LinkedIn"
+    logo: "linkedin.png"
+    source_url: "https://www.linkedin.com/help/lms/answer/a420504"
+    loudness_target: -14.0
+    loudness_tol: 1.5
+    true_peak_max: -1.0
+    safe_zones:
+      - name: "linkedin_square_safe"
+        top_pct: 5.0
+        bottom_pct: 10.0
+        left_pct: 5.0
+        right_pct: 5.0
+
+  - profile_id: "snapchat.ads.9x16"
+    base_profile_id: "social.vertical.1080p"
+    description: "Snapchat Single Video Ads 9:16 (1080x1920, H.264/AAC, -14.0 ± 2.0 LUFS)"
+    publisher_title: "Snapchat"
+    logo: "snapchat.png"
+    source_url: "https://businesshelp.snapchat.com/s/article/video-specs"
+    resolutions:
+      - "1080x1920"
+    loudness_target: -14.0
+    loudness_tol: 2.0
+    true_peak_max: -1.0
+    safe_zones:
+      - name: "snapchat_ads_safe"
+        top_pct: 12.0
+        bottom_pct: 18.0
+        left_pct: 6.0
+        right_pct: 6.0
+
+  - profile_id: "pinterest.video.9x16"
+    base_profile_id: "social.vertical.1080p"
+    description: "Pinterest Video Pins 9:16 (1080x1920, H.264/AAC, -14.0 ± 2.0 LUFS)"
+    publisher_title: "Pinterest"
+    logo: "pinterest.png"
+    source_url: "https://help.pinterest.com/en/business/article/pinterest-product-specs"
+    resolutions:
+      - "1080x1920"
+    loudness_target: -14.0
+    loudness_tol: 2.0
+    true_peak_max: -1.0
+    safe_zones:
+      - name: "pinterest_video_safe"
+        top_pct: 10.0
+        bottom_pct: 20.0
+        left_pct: 6.0
+        right_pct: 12.0

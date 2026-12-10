@@ -739,4 +739,176 @@ def test_spec_profile_pdf_generation_with_safe_zones_and_polish_chars(tmp_path, 
         assert client.get("/api/v1/spec-profiles/nonexistent.profile.v1/logo").status_code == 404
 
 
+def test_publisher_aliases_matching_case_insensitive(tmp_path, monkeypatch):
+    import json
+    import shutil
+
+    src_profiles = Path(spec_qa_service.settings.spec_profiles_dir)
+    if (src_profiles / "video").is_dir():
+        shutil.copytree(src_profiles / "video", tmp_path / "video")
+    monkeypatch.setattr(spec_qa_service.settings, "spec_profiles_dir", tmp_path)
+    spec_qa_service.reload_registry(profiles_dir=tmp_path)
+
+    spec_qa_service.create_custom_profile(
+        {
+            "base_profile_id": "social.vertical.1080p",
+            "profile_id": "meta.reels.alias_test",
+            "description": "Meta Reels Alias Test",
+            "publisher_title": "Meta",
+            "publisher_aliases": ["Facebook", "Instagram", "IG Reels"],
+        },
+        profiles_dir=tmp_path,
+    )
+
+    pub_meta_file = tmp_path / "publisher_metadata.json"
+    assert pub_meta_file.is_file()
+    saved_meta = json.loads(pub_meta_file.read_text(encoding="utf-8"))
+    assert saved_meta["meta.reels.alias_test"]["publisher_aliases"] == [
+        "Facebook",
+        "Instagram",
+        "IG Reels",
+    ]
+
+    for alias in ("instagram", "FACEBOOK", "ig reels"):
+        matched_id, _ = spec_qa_service.infer_spec_params(
+            "GENERIC_ASSET_emis.mp4",
+            1080,
+            1920,
+            "MP4",
+            "h264",
+            cradle_meta={"publisher_title": alias},
+        )
+        assert matched_id == "meta.reels.alias_test"
+
+
+def test_publisher_aspect_ratio_tie_breaking_and_fail_closed(tmp_path, monkeypatch):
+    import shutil
+
+    src_profiles = Path(spec_qa_service.settings.spec_profiles_dir)
+    if (src_profiles / "video").is_dir():
+        shutil.copytree(src_profiles / "video", tmp_path / "video")
+    monkeypatch.setattr(spec_qa_service.settings, "spec_profiles_dir", tmp_path)
+    spec_qa_service.reload_registry(profiles_dir=tmp_path)
+
+    spec_qa_service.create_custom_profile(
+        {
+            "base_profile_id": "social.vertical.1080p",
+            "profile_id": "meta.reels.9x16",
+            "description": "Meta Reels 9:16",
+            "publisher_title": "Meta",
+            "publisher_aliases": ["Facebook", "Instagram"],
+        },
+        profiles_dir=tmp_path,
+    )
+    spec_qa_service.create_custom_profile(
+        {
+            "base_profile_id": "social.square.1x1",
+            "profile_id": "meta.feed.1x1",
+            "description": "Meta Feed 1:1",
+            "publisher_title": "Meta",
+            "publisher_aliases": ["Facebook", "Instagram"],
+        },
+        profiles_dir=tmp_path,
+    )
+
+    # 9:16 breaks tie to meta.reels.9x16
+    pid_9x16, _ = spec_qa_service.infer_spec_params(
+        "GENERIC_emis.mp4",
+        1080,
+        1920,
+        "MP4",
+        "h264",
+        cradle_meta={"publisher_title": "Instagram"},
+    )
+    assert pid_9x16 == "meta.reels.9x16"
+
+    # 1:1 breaks tie to meta.feed.1x1 (via cradle_meta dimensions)
+    pid_1x1, dur_1x1 = spec_qa_service.infer_spec_params(
+        "GENERIC_emis.mp4",
+        None,
+        None,
+        "MP4",
+        "h264",
+        cradle_meta={"publisher_title": "Meta", "dimensions": "15s_1080x1080"},
+    )
+    assert pid_1x1 == "meta.feed.1x1"
+    assert dur_1x1 == 15.0
+
+    # Without any dimensions, tie remains unresolved -> fail-closed (None)
+    pid_ambiguous, _ = spec_qa_service.infer_spec_params(
+        "GENERIC_emis.mp4",
+        None,
+        None,
+        "MP4",
+        "h264",
+        cradle_meta={"publisher_title": "Meta"},
+    )
+    assert pid_ambiguous is None
+
+
+def test_observed_cradle_publishers_passive_logging(tmp_path, monkeypatch):
+    import json
+    import shutil
+
+    src_profiles = Path(spec_qa_service.settings.spec_profiles_dir)
+    if (src_profiles / "video").is_dir():
+        shutil.copytree(src_profiles / "video", tmp_path / "video")
+    monkeypatch.setattr(spec_qa_service.settings, "spec_profiles_dir", tmp_path)
+    spec_qa_service.reload_registry(profiles_dir=tmp_path)
+
+    # Empty cradle_meta should not be logged
+    spec_qa_service.infer_spec_params("ASSET_15s_16x9_emis.mp4", 1920, 1080, "MP4", "h264", cradle_meta={})
+    obs_path = tmp_path / "observed_cradle_publishers.json"
+    assert not obs_path.exists()
+
+    # Two identical observations + one distinct
+    meta_a = {
+        "publisher_title": "Instagram",
+        "publisher_format_name": "Reels",
+        "dimensions": "15s_1080x1920",
+    }
+    meta_b = {
+        "publisher_title": "TikTok",
+        "publisher_format_name": "In-Feed",
+        "dimensions": "10s_1080x1920",
+    }
+    spec_qa_service.infer_spec_params("A_emis.mp4", 1080, 1920, "MP4", "h264", cradle_meta=meta_a)
+    spec_qa_service.infer_spec_params("A_emis.mp4", 1080, 1920, "MP4", "h264", cradle_meta=meta_a)
+    spec_qa_service.infer_spec_params("B_emis.mp4", 1080, 1920, "MP4", "h264", cradle_meta=meta_b)
+
+    assert obs_path.is_file()
+    observed = json.loads(obs_path.read_text(encoding="utf-8"))
+    assert len(observed) == 2
+    key_a = "Instagram||Reels||15s_1080x1920"
+    assert observed[key_a]["count"] == 2
+    assert observed[key_a]["publisher_title"] == "Instagram"
+    assert observed[key_a]["last_seen"]
+
+
+def test_import_emea_catalog_dry_run(tmp_path, monkeypatch):
+    import shutil
+    from scripts.import_emea_profiles import DEFAULT_CATALOG_PATH, import_catalog, main
+
+    src_profiles = Path(spec_qa_service.settings.spec_profiles_dir)
+    if (src_profiles / "video").is_dir():
+        shutil.copytree(src_profiles / "video", tmp_path / "video")
+    monkeypatch.setattr(spec_qa_service.settings, "spec_profiles_dir", tmp_path)
+    spec_qa_service.reload_registry(profiles_dir=tmp_path)
+
+    results = import_catalog(
+        catalog_path=DEFAULT_CATALOG_PATH,
+        dry_run=True,
+        profiles_dir=tmp_path,
+    )
+    assert 12 <= len(results) <= 14
+    assert all(r["status"] == "valid (dry-run)" for r in results)
+    # Dry-run must not write custom YAML files or logos to disk
+    assert list(tmp_path.glob("*.yaml")) == []
+    assert not (tmp_path / "logos").exists()
+
+    exit_code = main(["--catalog", str(DEFAULT_CATALOG_PATH), "--dry-run", "--profiles-dir", str(tmp_path)])
+    assert exit_code == 0
+
+
+
 
