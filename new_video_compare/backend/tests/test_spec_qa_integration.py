@@ -258,7 +258,10 @@ def test_evaluate_emission_file_missing_file_returns_error_with_safe_detail(capl
     assert any("Spec QA ERROR" in rec.message for rec in caplog.records)
 
 
-def test_infer_spec_params_cradle_dimensions_priority_over_filename():
+def test_infer_spec_params_cradle_dimensions_priority_over_filename(tmp_path, monkeypatch):
+    monkeypatch.setattr(spec_qa_service.settings, "spec_profiles_dir", tmp_path)
+    spec_qa_service.reload_registry(profiles_dir=tmp_path)
+
     # Cradle dimensions (15s) takes priority over filename token (30s)
     profile_id, duration_s = spec_qa_service.infer_spec_params(
         "CAMPAIGN_SZ30s_9x16_emis.mp4",
@@ -900,7 +903,7 @@ def test_import_emea_catalog_dry_run(tmp_path, monkeypatch):
         dry_run=True,
         profiles_dir=tmp_path,
     )
-    assert len(results) == 25
+    assert len(results) == 32
     assert all(r["status"] == "valid (dry-run)" for r in results)
     # Dry-run must not write custom YAML files or logos to disk
     assert list(tmp_path.glob("*.yaml")) == []
@@ -926,7 +929,7 @@ def test_emea_wave2_tv_alias_matching(tmp_path, monkeypatch):
         overwrite=True,
         profiles_dir=tmp_path,
     )
-    assert len(results) == 25
+    assert len(results) == 32
 
     pid_tvn, _ = spec_qa_service.infer_spec_params(
         "SPOT_TVN_emis.mxf",
@@ -947,6 +950,45 @@ def test_emea_wave2_tv_alias_matching(tmp_path, monkeypatch):
         cradle_meta={"publisher_title": "ITV"},
     )
     assert pid_itv == "uk.clearcast.hd.1080i25"
+
+
+def test_emea_wave3_it_pt_alias_matching(tmp_path, monkeypatch):
+    import shutil
+    from scripts.import_emea_profiles import DEFAULT_CATALOG_PATH, import_catalog
+
+    src_profiles = Path(spec_qa_service.settings.spec_profiles_dir)
+    if (src_profiles / "video").is_dir():
+        shutil.copytree(src_profiles / "video", tmp_path / "video")
+    monkeypatch.setattr(spec_qa_service.settings, "spec_profiles_dir", tmp_path)
+    spec_qa_service.reload_registry(profiles_dir=tmp_path)
+
+    results = import_catalog(
+        catalog_path=DEFAULT_CATALOG_PATH,
+        dry_run=False,
+        overwrite=True,
+        profiles_dir=tmp_path,
+    )
+    assert len(results) == 32
+
+    pid_it, _ = spec_qa_service.infer_spec_params(
+        "SPOT_IT_emis.mxf",
+        1920,
+        1080,
+        "MXF",
+        "h264",
+        cradle_meta={"publisher_title": "Mediaset Italia"},
+    )
+    assert pid_it == "it.publitalia.hd.1080i25"
+
+    pid_pt, _ = spec_qa_service.infer_spec_params(
+        "SPOT_PT_emis.mxf",
+        1920,
+        1080,
+        "MXF",
+        "prores",
+        cradle_meta={"publisher_title": "Media Capital"},
+    )
+    assert pid_pt == "pt.tvi.hd.1080i25"
 
 
 

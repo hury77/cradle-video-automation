@@ -712,3 +712,275 @@ profiles:
         bottom_pct: 10.0
         left_pct: 10.0
         right_pct: 10.0
+
+  # Wave 3 — Broadcast TV & BVOD EMEA (IT, PT)
+  - profile_id: "it.publitalia.hd.1080i25"
+    base_profile_id: "broadcast.hd.1080p25"
+    description: "Publitalia '80 / Mediaset Italia Broadcast HD 1080i25 (EBU R128 -23.0 ± 0.5 LUFS, -1.0 dBTP, 1920x1080, 25 fps)"
+    publisher_title: "Publitalia '80"
+    publisher_aliases:
+      - "Publitalia"
+      - "Mediaset Italia"
+      - "Canale 5"
+      - "Italia 1"
+      - "Rete 4"
+      - "Mediaset Infinity"
+    logo: "publitalia.png"
+    review_by: "2027-06-10"
+    container_formats:
+      - "mxf"
+      - "mov"
+      - "mp4"
+    video_codecs:
+      - "h264"
+      - "prores"
+      - "mpeg2video"
+    resolutions:
+      - "1920x1080"
+    fps:
+      - "25/1"
+    loudness_target: -23.0
+    loudness_tol: 0.5
+    true_peak_max: -1.0
+    safe_zones:
+      - name: "action_safe"
+        top_pct: 3.5
+        bottom_pct: 3.5
+        left_pct: 3.5
+        right_pct: 3.5
+      - name: "title_safe"
+        top_pct: 10.0
+        bottom_pct: 10.0
+        left_pct: 10.0
+        right_pct: 10.0
+
+  - profile_id: "it.rai.hd.1080i25"
+    base_profile_id: "broadcast.hd.1080p25"
+    description: "RAI Italy Broadcast HD 1080i25 (EBU R128 -23.0 ± 0.5 LUFS, -1.0 dBTP, 1920x1080, 25 fps)"
+    publisher_title: "RAI"
+    publisher_aliases:
+      - "Rai Pubblicità"
+      - "Rai Pubblicita"
+      - "Rai 1"
+      - "Rai 2"
+      - "Rai 3"
+      - "RaiPlay"
+    logo: "rai.png"
+    review_by: "2027-06-10"
+    container_formats:
+      - "mxf"
+      - "mov"
+      - "mp4"
+    video_codecs:
+      - "h264"
+      - "prores"
+      - "mpeg2video"
+    resolutions:
+      - "1920x1080"
+    fps:
+      - "25/1"
+    loudness_target: -23.0
+    loudness_tol: 0.5
+    true_peak_max: -1.0
+    safe_zones:
+      - name: "action_safe"
+        top_pct: 3.5
+        bottom_pct: 3.5
+        left_pct: 3.5
+        right_pct: 3.5
+      - name: "title_safe"
+        top_pct: 10.0
+        bottom_pct: 10.0
+        left_pct: 10.0
+        right_pct: 10.0
+
+  - profile_id: "it.sky.hd.1080i25"
+    base_profile_id: "broadcast.hd.1080p25"
+    description: "Sky Italia Broadcast HD 1080i25 (EBU R128 -23.0 ± 0.5 LUFS, -1.0 dBTP, 1920x1080, 25 fps)"
+    publisher_title: "Sky Italia"
+    publisher_aliases:
+      - "Sky Media Italia"
+      - "TV8"
+      - "Cielo"
+      - "NOW Italia"
+    logo: "sky_italia.png"
+    review_by: "2027-06-10"
+    container_formats:
+      - "mxf"
+      - "mov"
+      - "mp4"
+    video_codecs:
+      - "h264"
+      - "prores"
+      - "mpeg2video"
+    resolutions:
+      - "1920x1080"
+    fps:
+      - "25/1"
+    loudness_target: -23.0
+    loudness_tol: 0.5
+    true_peak_max: -1.0
+    safe_zones:
+      - name: "action_safe"
+        top_pct: 3.5
+        bottom_pct: 3.5
+        left_pct: 3.5
+        right_pct: 3.5
+      - name: "title_safe"
+        top_pct: 10.0
+        bottom_pct: 10.0
+        left_pct: 10.0
+        right_pct: 10.0
+
+  - profile_id: "it.wbd.hd.1080i25"
+    base_profile_id: "broadcast.hd.1080p25"
+    description: "Warner Bros. Discovery Italia Broadcast HD 1080i25 (EBU R128 -23.0 ± 0.5 LUFS, -1.0 dBTP, 1920x1080, 25 fps)"
+    publisher_title: "Warner Bros. Discovery Italia"
+    publisher_aliases:
+      - "WBD Italia"
+      - "Discovery Italia"
+      - "NOVE"
+      - "Real Time"
+      - "DMAX"
+    logo: "wbd_italia.png"
+    review_by: "2027-06-10"
+    container_formats:
+      - "mxf"
+      - "mov"
+      - "mp4"
+    video_codecs:
+      - "h264"
+      - "prores"
+      - "mpeg2video"
+    resolutions:
+      - "1920x1080"
+    fps:
+      - "25/1"
+    loudness_target: -23.0
+    loudness_tol: 0.5
+    true_peak_max: -1.0
+    safe_zones:
+      - name: "action_safe"
+        top_pct: 3.5
+        bottom_pct: 3.5
+        left_pct: 3.5
+        right_pct: 3.5
+      - name: "title_safe"
+        top_pct: 10.0
+        bottom_pct: 10.0
+        left_pct: 10.0
+        right_pct: 10.0
+
+  - profile_id: "pt.sic.hd.1080i25"
+    base_profile_id: "broadcast.hd.1080p25"
+    description: "SIC Portugal Broadcast HD 1080i25 (EBU R128 -23.0 ± 0.5 LUFS, -1.0 dBTP, 1920x1080, 25 fps)"
+    publisher_title: "SIC"
+    publisher_aliases:
+      - "Impresa"
+      - "SIC Notícias"
+      - "SIC Noticias"
+      - "Opto SIC"
+    logo: "sic.png"
+    review_by: "2027-06-10"
+    container_formats:
+      - "mxf"
+      - "mov"
+      - "mp4"
+    video_codecs:
+      - "h264"
+      - "prores"
+      - "mpeg2video"
+    resolutions:
+      - "1920x1080"
+    fps:
+      - "25/1"
+    loudness_target: -23.0
+    loudness_tol: 0.5
+    true_peak_max: -1.0
+    safe_zones:
+      - name: "action_safe"
+        top_pct: 3.5
+        bottom_pct: 3.5
+        left_pct: 3.5
+        right_pct: 3.5
+      - name: "title_safe"
+        top_pct: 10.0
+        bottom_pct: 10.0
+        left_pct: 10.0
+        right_pct: 10.0
+
+  - profile_id: "pt.tvi.hd.1080i25"
+    base_profile_id: "broadcast.hd.1080p25"
+    description: "TVI Portugal Broadcast HD 1080i25 (EBU R128 -23.0 ± 0.5 LUFS, -1.0 dBTP, 1920x1080, 25 fps)"
+    publisher_title: "TVI"
+    publisher_aliases:
+      - "Media Capital"
+      - "CNN Portugal"
+      - "TVI Player"
+    logo: "tvi.png"
+    review_by: "2027-06-10"
+    container_formats:
+      - "mxf"
+      - "mov"
+      - "mp4"
+    video_codecs:
+      - "h264"
+      - "prores"
+      - "mpeg2video"
+    resolutions:
+      - "1920x1080"
+    fps:
+      - "25/1"
+    loudness_target: -23.0
+    loudness_tol: 0.5
+    true_peak_max: -1.0
+    safe_zones:
+      - name: "action_safe"
+        top_pct: 3.5
+        bottom_pct: 3.5
+        left_pct: 3.5
+        right_pct: 3.5
+      - name: "title_safe"
+        top_pct: 10.0
+        bottom_pct: 10.0
+        left_pct: 10.0
+        right_pct: 10.0
+
+  - profile_id: "pt.rtp.hd.1080i25"
+    base_profile_id: "broadcast.hd.1080p25"
+    description: "RTP Portugal Broadcast HD 1080i25 (EBU R128 -23.0 ± 0.5 LUFS, -1.0 dBTP, 1920x1080, 25 fps)"
+    publisher_title: "RTP"
+    publisher_aliases:
+      - "Rádio e Televisão de Portugal"
+      - "Radio e Televisao de Portugal"
+      - "RTP1"
+      - "RTP2"
+      - "RTP Play"
+    logo: "rtp.png"
+    review_by: "2027-06-10"
+    container_formats:
+      - "mxf"
+      - "mov"
+      - "mp4"
+    video_codecs:
+      - "h264"
+      - "prores"
+      - "mpeg2video"
+    resolutions:
+      - "1920x1080"
+    fps:
+      - "25/1"
+    loudness_target: -23.0
+    loudness_tol: 0.5
+    true_peak_max: -1.0
+    safe_zones:
+      - name: "action_safe"
+        top_pct: 3.5
+        bottom_pct: 3.5
+        left_pct: 3.5
+        right_pct: 3.5
+      - name: "title_safe"
+        top_pct: 10.0
+        bottom_pct: 10.0
+        left_pct: 10.0
+        right_pct: 10.0
