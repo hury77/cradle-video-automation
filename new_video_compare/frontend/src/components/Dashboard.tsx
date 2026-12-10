@@ -696,29 +696,34 @@ const Dashboard: React.FC<DashboardProps> = ({ onSelectJob, viewMode, lang = "PL
               <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">Get started by creating your first comparison job.</p>
             </div>
           ) : (
-            <div className="overflow-x-auto">
-              <table className="min-w-full divide-y divide-slate-100 dark:divide-white/5">
+            <div className="w-full overflow-x-auto">
+              <table className="w-full divide-y divide-slate-100 dark:divide-white/5">
                 <thead className="bg-slate-100 dark:bg-slate-800/80">
                   <tr>
-                    <th className="px-6 py-3.5 text-left text-xs font-extrabold text-slate-500 dark:text-slate-400 uppercase tracking-wider">Job Details</th>
-                    <th className="px-6 py-3.5 text-left text-xs font-extrabold text-slate-500 dark:text-slate-400 uppercase tracking-wider">Status</th>
-                    <th className="px-6 py-3.5 text-left text-xs font-extrabold text-slate-500 dark:text-slate-400 uppercase tracking-wider min-w-[220px]">Metrics</th>
-                    <th className="px-6 py-3.5 text-left text-xs font-extrabold text-slate-500 dark:text-slate-400 uppercase tracking-wider">Created</th>
-                    <th className="px-6 py-3.5 text-left text-xs font-extrabold text-slate-500 dark:text-slate-400 uppercase tracking-wider">Duration</th>
-                    <th className="px-6 py-3.5 text-right text-xs font-extrabold text-slate-500 dark:text-slate-400 uppercase tracking-wider">Actions</th>
+                    <th className="w-[30%] max-w-[320px] px-3 py-3.5 text-left text-xs font-extrabold text-slate-500 dark:text-slate-400 uppercase tracking-wider">Job Details</th>
+                    <th className="px-3 py-3.5 text-left text-xs font-extrabold text-slate-500 dark:text-slate-400 uppercase tracking-wider whitespace-nowrap">Status</th>
+                    <th className="px-3 py-3.5 text-left text-xs font-extrabold text-slate-500 dark:text-slate-400 uppercase tracking-wider whitespace-nowrap">Metrics</th>
+                    <th className="px-3 py-3.5 text-left text-xs font-extrabold text-slate-500 dark:text-slate-400 uppercase tracking-wider whitespace-nowrap">Created</th>
+                    <th className="px-3 py-3.5 text-left text-xs font-extrabold text-slate-500 dark:text-slate-400 uppercase tracking-wider whitespace-nowrap">Duration</th>
+                    <th className="px-3 py-3.5 text-right text-xs font-extrabold text-slate-500 dark:text-slate-400 uppercase tracking-wider whitespace-nowrap">Actions</th>
                   </tr>
                 </thead>
                 <tbody className="bg-white dark:bg-[#161824] divide-y divide-slate-100 dark:divide-white/5">
                   {filteredJobs.map((job: ComparisonJob) => (
                     <tr key={job.id} className="hover:bg-slate-50 dark:hover:bg-slate-800/40 transition-colors">
-                      <td className="px-6 py-4 whitespace-nowrap">
-                        <div className="flex items-center cursor-pointer group" onClick={() => job.status === "completed" && onSelectJob(job)}>
-                          <div className="h-10 w-10 rounded-xl bg-gradient-to-r from-[#350F9C] to-[#4960E6] flex items-center justify-center text-white font-black text-xs shadow-md">
+                      <td className="w-[30%] max-w-[320px] px-3 py-4">
+                        <div className="flex items-center min-w-0 max-w-[280px] xl:max-w-[320px] cursor-pointer group" onClick={() => job.status === "completed" && onSelectJob(job)}>
+                          <div className="h-10 w-10 shrink-0 rounded-xl bg-gradient-to-r from-[#350F9C] to-[#4960E6] flex items-center justify-center text-white font-black text-xs shadow-md">
                              {job.id}
                           </div>
-                          <div className="ml-4">
-                            <div className="text-sm font-black text-slate-900 dark:text-white group-hover:text-indigo-600 dark:group-hover:text-cyan-400 transition-colors">{job.job_name}</div>
-                            <div className="flex items-center gap-2 text-xs font-bold text-slate-400">
+                          <div className="ml-3 min-w-0 flex-1">
+                            <div
+                              title={job.job_name}
+                              className="text-sm font-black text-slate-900 dark:text-white group-hover:text-indigo-600 dark:group-hover:text-cyan-400 transition-colors truncate"
+                            >
+                              {job.job_name}
+                            </div>
+                            <div className="flex items-center gap-2 text-xs font-bold text-slate-400 truncate">
                               <span>ID: {job.cradle_id}</span>
                               {job.publisher && (
                                 <span className="inline-flex items-center px-2 py-0.5 rounded-md text-[10px] font-bold bg-indigo-50 dark:bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-500/30">
@@ -729,7 +734,7 @@ const Dashboard: React.FC<DashboardProps> = ({ onSelectJob, viewMode, lang = "PL
                           </div>
                         </div>
                       </td>
-                      <td className="px-6 py-4 whitespace-nowrap">
+                      <td className="px-3 py-4 whitespace-nowrap">
                          <div className="flex items-center space-x-2">
                           {getStatusIcon(job.status)}
                           <span className={getStatusBadge(job.status)}>
@@ -737,9 +742,9 @@ const Dashboard: React.FC<DashboardProps> = ({ onSelectJob, viewMode, lang = "PL
                           </span>
                         </div>
                       </td>
-                      <td className="px-6 py-4 whitespace-nowrap">
+                      <td className="px-3 py-4 whitespace-nowrap">
                         {job.status === "completed" && job.metrics ? (
-                          <div className="flex flex-wrap gap-2">
+                          <div className="flex flex-wrap gap-1.5">
                             <MetricBadge label="O" value={job.metrics.overall_similarity} />
                             <MetricBadge label="V" value={job.metrics.video_similarity} />
                             <MetricBadge label="A" value={job.metrics.audio_similarity} />
@@ -748,8 +753,8 @@ const Dashboard: React.FC<DashboardProps> = ({ onSelectJob, viewMode, lang = "PL
                           <span className="text-slate-400 text-xs font-bold">-</span>
                         )}
                       </td>
-                      <td className="px-6 py-4 whitespace-nowrap text-xs font-bold text-slate-600 dark:text-slate-300">{formatDate(job.created_at)}</td>
-                      <td className="px-6 py-4 whitespace-nowrap text-xs font-bold text-slate-600 dark:text-slate-300">
+                      <td className="px-3 py-4 whitespace-nowrap text-xs font-bold text-slate-600 dark:text-slate-300">{formatDate(job.created_at)}</td>
+                      <td className="px-3 py-4 whitespace-nowrap text-xs font-bold text-slate-600 dark:text-slate-300">
                         {(job.status === "processing" || job.status === "pending") ? (
                            <div className="w-full max-w-[140px]">
                              <div className="flex justify-between text-xs mb-1">
@@ -762,7 +767,7 @@ const Dashboard: React.FC<DashboardProps> = ({ onSelectJob, viewMode, lang = "PL
                            </div>
                         ) : formatDuration(job.processing_duration)}
                       </td>
-                      <td className="px-6 py-4 whitespace-nowrap text-right text-xs font-bold">
+                      <td className="px-3 py-4 whitespace-nowrap text-right text-xs font-bold">
                         <div className="flex items-center justify-end space-x-2">
                             {job.status === "completed" && (
                             <button
