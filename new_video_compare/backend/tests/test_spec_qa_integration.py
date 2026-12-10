@@ -228,3 +228,33 @@ def test_reload_registry_refreshes_profiles():
         "social.portrait.4x5",
     }.issubset(ids)
 
+
+def test_video_extractor_config_resolves_executable_binaries():
+    from domains.video.extractor import VideoExtractor, VideoExtractorConfig
+    from domains.video.probe import resolve_ffmpeg_binary, resolve_ffprobe_binary
+
+    ffprobe_bin = spec_qa_service._resolve_media_binary("ffprobe", "ffprobe")
+    ffmpeg_bin = spec_qa_service._resolve_media_binary("ffmpeg", "ffmpeg")
+
+    assert ffprobe_bin is not None and ffprobe_bin.is_file()
+    assert ffmpeg_bin is not None and ffmpeg_bin.is_file()
+
+    cfg = VideoExtractorConfig(ffprobe_bin=ffprobe_bin, ffmpeg_bin=ffmpeg_bin)
+    extractor = VideoExtractor(cfg)
+    assert extractor.config.ffprobe_bin == ffprobe_bin
+    assert extractor.config.ffmpeg_bin == ffmpeg_bin
+    assert resolve_ffprobe_binary(cfg.ffprobe_bin) == ffprobe_bin
+    assert resolve_ffmpeg_binary(cfg.ffmpeg_bin) == ffmpeg_bin
+
+
+def test_evaluate_emission_file_missing_file_returns_error_with_safe_detail(caplog):
+    report = spec_qa_service.evaluate_emission_file(
+        "/tmp/nonexistent_secret_dir/video_emis.mp4",
+        "social.vertical.1080p",
+    )
+    assert report["verdict"] == "ERROR"
+    assert "Szczegóły:" in report["summary"]
+    assert "nonexistent_secret_dir" not in report["summary"]
+    assert any("Spec QA ERROR" in rec.message for rec in caplog.records)
+
+

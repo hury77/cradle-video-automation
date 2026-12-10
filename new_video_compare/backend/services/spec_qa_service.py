@@ -6,7 +6,10 @@ Integrates offline spec-qa-engine for technical specification validation of emis
 from __future__ import annotations
 
 import logging
+import os
 import re
+import shutil
+import sys
 import threading
 from datetime import date
 from pathlib import Path
@@ -190,7 +193,42 @@ def list_profile_options(profiles_dir: Optional[Path] = None) -> List[Dict[str, 
     return options
 
 
-def _build_error_report(profile_id: Optional[str]) -> Dict[str, Any]:
+def _resolve_media_binary(configured_path: Optional[str], default_name: str) -> Optional[Path]:
+    """Resolve ffprobe/ffmpeg to an executable absolute Path (avoiding bare-name stat failures)."""
+    candidates: List[Path] = []
+    if configured_path and isinstance(configured_path, str) and configured_path.strip():
+        raw = configured_path.strip()
+        p = Path(raw)
+        if p.is_absolute():
+            candidates.append(p)
+        which_hit = shutil.which(raw)
+        if which_hit:
+            candidates.append(Path(which_hit))
+
+    which_default = shutil.which(default_name)
+    if which_default:
+        candidates.append(Path(which_default))
+
+    exe_sibling = Path(sys.executable).parent / default_name
+    candidates.append(exe_sibling)
+
+    for cand in candidates:
+        try:
+            if cand.is_file() and os.access(cand, os.X_OK):
+                return cand
+        except OSError:
+            continue
+    return None
+
+
+def _sanitize_error_reason(raw_reason: str) -> str:
+    """Strip filesystem paths so error details are safe to display in UI."""
+    cleaned = re.sub(r"(?:/[^\s:;,'\")]+)+", "[ścieżka]", raw_reason)
+    cleaned = re.sub(r"[A-Za-z]:\\[^\s:;,'\")]+", "[ścieżka]", cleaned)
+    return cleaned.strip()
+
+
+def _build_error_report(profile_id: Optional[str], reason: Optional[str] = None) -> Dict[str, Any]:
     """Construct a valid Polish HumanVerdictReport with ERROR status."""
     from engine.presenter import present_verdict
     from engine.schema import Verdict, VerdictStatus
@@ -203,7 +241,12 @@ def _build_error_report(profile_id: Optional[str]) -> Dict[str, Any]:
         profile_sha256=None,
         checks=[],
     )
-    return present_verdict(verdict, profile=None).model_dump(mode="json")
+    report = present_verdict(verdict, profile=None).model_dump(mode="json")
+    if reason:
+        safe_reason = _sanitize_error_reason(reason)
+        if safe_reason:
+            report["summary"] = f"{report['summary']} (Szczegóły: {safe_reason})"
+    return report
 
 
 def evaluate_emission_file(
@@ -221,11 +264,12 @@ def evaluate_emission_file(
         from domains.video.extractor import VideoExtractor, VideoExtractorConfig
         from engine.presenter import present_verdict
         from engine.runner import QAEngine
-        from engine.schema import Domain, OrderContext
+        from engine.schema import Domain, OrderContext, VerdictStatus
 
         registry = _load_registry(profiles_dir=profiles_dir)
         if registry is None:
-            return _build_error_report(profile_id)
+            logger.error(f"❌ Spec QA ERROR for profile '{profile_id}': ProfileRegistry unavailable.")
+            return _build_error_report(profile_id, reason="Katalog profili specyfikacji jest niedostępny.")
 
         order_context: Optional[OrderContext] = None
         if expected_duration_s is not None and not isinstance(expected_duration_s, bool):
@@ -233,10 +277,13 @@ def evaluate_emission_file(
             if dur_val > 0.0:
                 order_context = OrderContext(values={"video.duration_s": dur_val})
 
+        ffprobe_bin = _resolve_media_binary(getattr(settings, "ffprobe_path", None), "ffprobe")
+        ffmpeg_bin = _resolve_media_binary(getattr(settings, "ffmpeg_path", None), "ffmpeg")
+
         extractor = VideoExtractor(
             VideoExtractorConfig(
-                ffprobe_bin=settings.ffprobe_path,
-                ffmpeg_bin=settings.ffmpeg_path,
+                ffprobe_bin=ffprobe_bin,
+                ffmpeg_bin=ffmpeg_bin,
             )
         )
         engine = QAEngine(registry, {Domain.VIDEO: extractor})
@@ -249,8 +296,25 @@ def evaluate_emission_file(
         )
 
         loaded_profile = registry.get(profile_id).profile if registry.contains(profile_id) else None
-        report = present_verdict(verdict, profile=loaded_profile)
-        return report.model_dump(mode="json")
+        report = present_verdict(verdict, profile=loaded_profile).model_dump(mode="json")
+
+        if report.get("verdict") == VerdictStatus.ERROR.value:
+            err_detail = getattr(verdict, "error_message", None)
+            if not err_detail:
+                try:
+                    diag_facts = extractor.extract(file_path)
+                    if diag_facts.extraction_errors:
+                        err_detail = "; ".join(diag_facts.extraction_errors)
+                except Exception as diag_exc:
+                    err_detail = type(diag_exc).__name__
+
+            safe_detail = _sanitize_error_reason(str(err_detail or "Nieznany błąd ekstrakcji/profilu"))
+            logger.error(
+                f"❌ Spec QA ERROR for profile '{profile_id}': {safe_detail}"
+            )
+            report["summary"] = f"{report['summary']} (Szczegóły: {safe_detail})"
+
+        return report
     except Exception as exc:
         logger.error(f"❌ Spec QA evaluation failed for profile '{profile_id}': {exc}", exc_info=True)
-        return _build_error_report(profile_id)
+        return _build_error_report(profile_id, reason=type(exc).__name__)
