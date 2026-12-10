@@ -161,6 +161,9 @@ async def create_comparison_job(
         
         # Prepare processing config with deterministic spec QA auto-detection
         proc_config = dict(job_data.processing_config or {})
+        cradle_meta = proc_config.get("cradle_spec_metadata")
+        if not isinstance(cradle_meta, dict):
+            cradle_meta = None
         raw_profile = (job_data.spec_profile_id or "").strip()
         if raw_profile.lower() == "none":
             proc_config.pop("spec_profile_id", None)
@@ -174,6 +177,7 @@ async def create_comparison_job(
                 emission_file.height,
                 emission_file.file_format,
                 emission_file.codec,
+                cradle_meta=cradle_meta,
             )
             if not raw_profile or raw_profile.lower() == "auto":
                 if inferred_profile:
@@ -516,6 +520,7 @@ async def auto_pair_files_for_comparison(
     comparison_type: ComparisonTypeEnum = Form(ComparisonTypeEnum.FULL),
     spec_profile_id: Optional[str] = Form(None),
     expected_duration_s: Optional[float] = Form(None),
+    cradle_spec_metadata: Optional[str] = Form(None),
 ):
     """
     Automatically pair acceptance and emission files for a Cradle ID and create comparison job
@@ -555,6 +560,17 @@ async def auto_pair_files_for_comparison(
     if not job_name:
         job_name = f"Auto-comparison: {cradle_id}"
 
+    proc_config = None
+    if cradle_spec_metadata:
+        import json as _json
+        try:
+            parsed_meta = _json.loads(cradle_spec_metadata)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=f"Invalid JSON in cradle_spec_metadata: {exc}")
+        if not isinstance(parsed_meta, dict):
+            raise HTTPException(status_code=400, detail="cradle_spec_metadata must be a JSON object")
+        proc_config = {"cradle_spec_metadata": parsed_meta}
+
     # Create comparison job
     job_data = ComparisonJobCreate(
         job_name=job_name,
@@ -563,6 +579,7 @@ async def auto_pair_files_for_comparison(
         emission_file_id=emission_file.id,
         comparison_type=comparison_type,
         cradle_id=cradle_id,
+        processing_config=proc_config,
         spec_profile_id=spec_profile_id,
         expected_duration_s=expected_duration_s,
         created_by="auto-pairing",

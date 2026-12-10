@@ -1489,6 +1489,7 @@ class CradleScanner {
       expectedEmissionName = name.replace(/[\\/:*?"<>|\r\n]+/g, "_").trim();
     }
 
+    const specMetadata = this.buildSpecMetadata(extractedMeta);
     const filesData = {
       action: "FILES_DETECTED",
       cradleId: this.currentCradleId,
@@ -1501,6 +1502,7 @@ class CradleScanner {
       emissionFile: fileInfo.emissionFile?.type === "network_path" ? fileInfo.emissionFile : null,
       expectedAcceptanceName: expectedAcceptanceName,
       expectedEmissionName: expectedEmissionName,
+      specMetadata: specMetadata,
       timestamp: Date.now(),
     };
 
@@ -2362,9 +2364,30 @@ class CradleScanner {
     }
   }
 
-  // ✅ Extract Template ID and Job Number from asset metadata sidebar
+  // ✅ Extract Template ID, Job Number, and anonymized technical spec fields from asset metadata sidebar
   extractAssetMetadata() {
-    const result = { templateId: null, jobNumber: null, langCode: null, clientName: null, brandName: null };
+    const result = {
+      templateId: null,
+      jobNumber: null,
+      langCode: null,
+      clientName: null,
+      brandName: null,
+      dimensions: null,
+      publisherTitle: null,
+      publisherFormatName: null,
+      publisherFileType: null,
+      assetType: null,
+    };
+    const getVal = (el) => {
+      const next = el.nextElementSibling;
+      if (next) return next.textContent.trim() || null;
+      const parentRow = el.closest('tr');
+      if (parentRow) {
+        const tds = parentRow.querySelectorAll('td');
+        if (tds.length >= 2) return tds[tds.length - 1].textContent.trim() || null;
+      }
+      return null;
+    };
     try {
       const allElements = document.querySelectorAll('td, th, dt, dd, li, span, div');
       for (const el of allElements) {
@@ -2372,60 +2395,61 @@ class CradleScanner {
 
         // Template ID
         if (text === 'Template ID') {
-          const next = el.nextElementSibling;
-          if (next) { result.templateId = next.textContent.trim(); continue; }
-          const parentRow = el.closest('tr');
-          if (parentRow) {
-            const tds = parentRow.querySelectorAll('td');
-            if (tds.length >= 2) result.templateId = tds[tds.length - 1].textContent.trim();
-          }
+          const val = getVal(el);
+          if (val) { result.templateId = val; continue; }
         }
 
         // Job number
         if (text === 'Job number') {
-          const next = el.nextElementSibling;
-          if (next) { result.jobNumber = next.textContent.trim(); continue; }
-          const parentRow = el.closest('tr');
-          if (parentRow) {
-            const tds = parentRow.querySelectorAll('td');
-            if (tds.length >= 2) result.jobNumber = tds[tds.length - 1].textContent.trim();
-          }
+          const val = getVal(el);
+          if (val) { result.jobNumber = val; continue; }
         }
         
         // Specific Brand check
         if (text.startsWith('Brand')) {
-          const next = el.nextElementSibling;
-          if (next) { result.brandName = next.textContent.trim(); continue; }
-          const parentRow = el.closest('tr');
-          if (parentRow) {
-            const tds = parentRow.querySelectorAll('td');
-            if (tds.length >= 2) result.brandName = tds[tds.length - 1].textContent.trim();
-          }
+          const val = getVal(el);
+          if (val) { result.brandName = val; continue; }
         }
 
         // Client / Organisation
         if (text.startsWith('Client') || text.startsWith('Organisation')) {
-          const next = el.nextElementSibling;
-          if (next) { result.clientName = next.textContent.trim(); continue; }
-          const parentRow = el.closest('tr');
-          if (parentRow) {
-            const tds = parentRow.querySelectorAll('td');
-            if (tds.length >= 2) result.clientName = tds[tds.length - 1].textContent.trim();
-          }
+          const val = getVal(el);
+          if (val) { result.clientName = val; continue; }
+        }
+
+        // Anonymized technical spec fields (no operator PII or campaign names)
+        if (text === 'Dimensions' && !result.dimensions) {
+          const val = getVal(el);
+          if (val) { result.dimensions = val; continue; }
+        }
+
+        if (text === 'Publisher Title' && !result.publisherTitle) {
+          const val = getVal(el);
+          if (val) { result.publisherTitle = val; continue; }
+        }
+
+        if ((text === 'P:' || (text.startsWith('P:') && el.children.length === 0)) && !result.publisherTitle) {
+          const val = text === 'P:' ? getVal(el) : text.slice(2).trim();
+          if (val) { result.publisherTitle = val; continue; }
+        }
+
+        if (text === 'Publisher Format Name' && !result.publisherFormatName) {
+          const val = getVal(el);
+          if (val) { result.publisherFormatName = val; continue; }
+        }
+
+        if (text === 'Publisher File Type' && !result.publisherFileType) {
+          const val = getVal(el);
+          if (val) { result.publisherFileType = val; continue; }
+        }
+
+        if (text === 'Asset Type' && !result.assetType) {
+          const val = getVal(el);
+          if (val) { result.assetType = val; continue; }
         }
 
         // Lang — e.g. "Italian (CH) ()" → "IT"
         if (text === 'Lang') {
-          const getVal = (el) => {
-            const next = el.nextElementSibling;
-            if (next) return next.textContent.trim();
-            const parentRow = el.closest('tr');
-            if (parentRow) {
-              const tds = parentRow.querySelectorAll('td');
-              if (tds.length >= 2) return tds[tds.length - 1].textContent.trim();
-            }
-            return null;
-          };
           const langRaw = getVal(el);
           if (langRaw) {
             // Map language name → 2-letter ISO code
@@ -2446,8 +2470,19 @@ class CradleScanner {
     } catch (e) {
       console.warn('[CradleScanner] extractAssetMetadata error:', e);
     }
-    console.log(`[CradleScanner] 📋 Asset metadata — TemplateID: ${result.templateId}, JobNumber: ${result.jobNumber}, LangCode: ${result.langCode}, Brand: ${result.brandName}, Client: ${result.clientName}`);
+    console.log(`[CradleScanner] 📋 Asset metadata — TemplateID: ${result.templateId}, JobNumber: ${result.jobNumber}, LangCode: ${result.langCode}, Brand: ${result.brandName}, Client: ${result.clientName}, Dimensions: ${result.dimensions}, Publisher: ${result.publisherTitle}`);
     return result;
+  }
+
+  buildSpecMetadata(extractedMeta) {
+    if (!extractedMeta) return null;
+    const spec = {};
+    if (extractedMeta.dimensions) spec.dimensions = extractedMeta.dimensions;
+    if (extractedMeta.publisherTitle) spec.publisherTitle = extractedMeta.publisherTitle;
+    if (extractedMeta.publisherFormatName) spec.publisherFormatName = extractedMeta.publisherFormatName;
+    if (extractedMeta.publisherFileType) spec.publisherFileType = extractedMeta.publisherFileType;
+    if (extractedMeta.assetType) spec.assetType = extractedMeta.assetType;
+    return Object.keys(spec).length > 0 ? spec : null;
   }
 
   async startVideoCompare(data = {}) {
@@ -2490,6 +2525,7 @@ class CradleScanner {
     }
 
     // Send request to Desktop App
+    const specMetadata = this.buildSpecMetadata(extractedMeta);
     const sent = desktopConnection.sendMessage({
       action: actionType,
       cradleId: cradleId,
@@ -2498,6 +2534,7 @@ class CradleScanner {
       langCode: langCode,
       clientName: clientName,
       brandName: extractedMeta.brandName,
+      specMetadata: specMetadata,
       timestamp: Date.now(),
     });
 

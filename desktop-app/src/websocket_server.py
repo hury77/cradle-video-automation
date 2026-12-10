@@ -626,13 +626,34 @@ class WebSocketServer:
 
             # 3. Create Job
             client_name = data.get("clientName") or data.get("client_name")
+            raw_spec_meta = data.get("specMetadata") or data.get("spec_metadata") or {}
+            if not isinstance(raw_spec_meta, dict):
+                raw_spec_meta = {}
+            spec_key_map = {
+                "dimensions": ("dimensions",),
+                "publisher_title": ("publisher_title", "publisherTitle"),
+                "publisher_format_name": ("publisher_format_name", "publisherFormatName"),
+                "publisher_file_type": ("publisher_file_type", "publisherFileType"),
+                "asset_type": ("asset_type", "assetType"),
+            }
+            cradle_spec_metadata = {}
+            for snake_key, candidates in spec_key_map.items():
+                for cand in candidates:
+                    val = raw_spec_meta.get(cand) if cand in raw_spec_meta else data.get(cand)
+                    if isinstance(val, str):
+                        val = val.strip()
+                    if val:
+                        cradle_spec_metadata[snake_key] = val
+                        break
+
             job_result = await self.api_client.create_comparison_job(
                 acceptance_id=acc_result["file_id"],
                 emission_id=emi_result["file_id"],
                 cradle_id=cradle_id,
                 job_name=f"Auto-Compare {cradle_id}",
                 client_name=client_name,
-                comparison_type="automation"
+                comparison_type="automation",
+                cradle_spec_metadata=cradle_spec_metadata or None,
             )
 
             if not job_result or "id" not in job_result:

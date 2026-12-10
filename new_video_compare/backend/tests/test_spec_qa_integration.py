@@ -258,3 +258,117 @@ def test_evaluate_emission_file_missing_file_returns_error_with_safe_detail(capl
     assert any("Spec QA ERROR" in rec.message for rec in caplog.records)
 
 
+def test_infer_spec_params_cradle_dimensions_priority_over_filename():
+    # Cradle dimensions (15s) takes priority over filename token (30s)
+    profile_id, duration_s = spec_qa_service.infer_spec_params(
+        "CAMPAIGN_SZ30s_9x16_emis.mp4",
+        1080,
+        1920,
+        "MP4",
+        "h264",
+        cradle_meta={"dimensions": "15s_1080x1920", "publisher_title": "Meta"},
+    )
+    assert profile_id == "social.vertical.1080p"
+    assert duration_s == 15.0
+
+    # Zero duration in Cradle dimensions is ignored and falls back to filename
+    profile_id_zero, duration_s_zero = spec_qa_service.infer_spec_params(
+        "CAMPAIGN_SZ30s_16x9_emis.mp4",
+        1920,
+        1080,
+        "MP4",
+        "h264",
+        cradle_meta={"dimensions": "0s_1920x1080"},
+    )
+    assert profile_id_zero == "digital.olv.16x9"
+    assert duration_s_zero == 30.0
+
+
+def test_infer_spec_params_matches_dedicated_publisher_profile():
+    class _FakeLoaded:
+        def __init__(self, metadata):
+            self.profile = MagicMock(metadata=metadata)
+
+    class _FakeRegistry:
+        def __init__(self, items):
+            self._items = items
+
+        def list_ids(self):
+            return list(self._items.keys())
+
+        def get(self, profile_id):
+            return _FakeLoaded(self._items[profile_id])
+
+    fake_reg = _FakeRegistry(
+        {
+            "publisher.meta.feed": {
+                "publisher_title": "Meta",
+                "publisher_format_name": "Feed",
+            },
+            "publisher.meta.reels": {
+                "publisher_title": "Meta",
+                "publisher_format_name": "Reels",
+                "aspect_ratio": "9:16",
+            },
+        }
+    )
+
+    with patch("services.spec_qa_service._load_registry", return_value=fake_reg):
+        profile_id, duration_s = spec_qa_service.infer_spec_params(
+            "GENERIC_ASSET_emis.mp4",
+            1080,
+            1920,
+            "MP4",
+            "h264",
+            cradle_meta={
+                "dimensions": "20s_1080x1920",
+                "publisher_title": "meta",  # case-insensitive
+                "publisher_format_name": "REELS",
+            },
+        )
+
+    assert profile_id == "publisher.meta.reels"
+    assert duration_s == 20.0
+
+
+def test_infer_spec_params_empty_cradle_meta_fallback_and_missing_ffprobe():
+    # Empty cradle_meta falls back cleanly to ffprobe + filename
+    profile_id, duration_s = spec_qa_service.infer_spec_params(
+        "BRAND_15s_16x9_emis.mp4",
+        1920,
+        1080,
+        "MP4",
+        "h264",
+        cradle_meta={},
+    )
+    assert profile_id == "digital.olv.16x9"
+    assert duration_s == 15.0
+
+    # Missing ffprobe dims uses Cradle dimensions + publisher_file_type
+    profile_id_no_probe, duration_no_probe = spec_qa_service.infer_spec_params(
+        "NO_TOKENS_emis",
+        None,
+        None,
+        None,
+        None,
+        cradle_meta={
+            "dimensions": "12s_1080x1350",
+            "publisher_file_type": "MP4",
+        },
+    )
+    assert profile_id_no_probe == "social.portrait.4x5"
+    assert duration_no_probe == 12.0
+
+    # Aspect ratio conflict between ffprobe (16:9) and Cradle (9:16) fails closed
+    profile_conflict, dur_conflict = spec_qa_service.infer_spec_params(
+        "MISMATCH_emis.mp4",
+        1920,
+        1080,
+        "MP4",
+        "h264",
+        cradle_meta={"dimensions": "15s_1080x1920"},
+    )
+    assert profile_conflict is None
+    assert dur_conflict == 15.0
+
+

@@ -85,7 +85,8 @@ class APIClient:
                                     cradle_id: str = None, 
                                     job_name: str = None,
                                     client_name: str = None,
-                                    comparison_type: str = "automation"):
+                                    comparison_type: str = "automation",
+                                    cradle_spec_metadata: dict = None):
         """
         Create a new comparison job
         
@@ -95,6 +96,7 @@ class APIClient:
             cradle_id: Cradle ID (optional)
             job_name: Name for the job (optional)
             comparison_type: 'full', 'video_only', 'audio_only', or 'automation'
+            cradle_spec_metadata: Optional anonymized Cradle technical metadata dict
             
         Returns:
             Dict containing job creation response
@@ -102,13 +104,32 @@ class APIClient:
         try:
             url = f"{self.base_url}/compare/"
             session = await self._get_session()
-            
+
+            processing_config = {}
+            if isinstance(cradle_spec_metadata, dict):
+                allowed_keys = {
+                    "dimensions",
+                    "publisher_title",
+                    "publisher_format_name",
+                    "publisher_file_type",
+                    "asset_type",
+                }
+                cleaned_meta = {}
+                for k, v in cradle_spec_metadata.items():
+                    if k not in allowed_keys:
+                        continue
+                    cleaned_val = v.strip() if isinstance(v, str) else v
+                    if cleaned_val:
+                        cleaned_meta[k] = cleaned_val
+                if cleaned_meta:
+                    processing_config["cradle_spec_metadata"] = cleaned_meta
+
             payload = {
                 "acceptance_file_id": acceptance_id,
                 "emission_file_id": emission_id,
                 "comparison_type": comparison_type,
                 "sensitivity_level": "automation" if comparison_type == "automation" else "high",
-                "processing_config": {}
+                "processing_config": processing_config
             }
             
             if cradle_id:

@@ -29,6 +29,8 @@ _REGISTRY_CACHE: Dict[str, Any] = {
 _RE_SZ_DURATION = re.compile(r"SZ(\d+(?:\.\d+)?)s", re.IGNORECASE)
 _RE_TOKEN_DURATION = re.compile(r"(?:^|[_\-\s])0*(\d{1,3})s(?:[_\-\s.]|$)", re.IGNORECASE)
 _RE_P2P_VIDEO_DURATION = re.compile(r"_Video_0*(\d{1,3})_", re.IGNORECASE)
+_RE_CRADLE_DIM_DURATION = re.compile(r"(?:^|[_\-\s])0*(\d+(?:\.\d+)?)s(?:[_\-\s]|$)", re.IGNORECASE)
+_RE_CRADLE_DIM_RES = re.compile(r"(\d{3,4})\s*[x×]\s*(\d{3,4})", re.IGNORECASE)
 
 
 def _compute_dir_signature(target_dir: Path) -> Tuple[Tuple[str, float], ...]:
@@ -110,61 +112,233 @@ def _extract_duration_from_name(original_name: str) -> Optional[float]:
     return None
 
 
+def _extract_duration_from_cradle_dimensions(dimensions: Optional[str]) -> Optional[float]:
+    """Extract expected duration in seconds from Cradle Dimensions string (e.g. '15s_1080x1920')."""
+    if not dimensions or not isinstance(dimensions, str):
+        return None
+    match = _RE_CRADLE_DIM_DURATION.search(dimensions.strip())
+    if not match:
+        return None
+    try:
+        val = float(match.group(1))
+        return val if val > 0.0 else None
+    except ValueError:
+        return None
+
+
+def _extract_res_from_cradle_dimensions(dimensions: Optional[str]) -> Tuple[Optional[int], Optional[int]]:
+    """Extract (width, height) from Cradle Dimensions string if present."""
+    if not dimensions or not isinstance(dimensions, str):
+        return None, None
+    match = _RE_CRADLE_DIM_RES.search(dimensions.strip())
+    if not match:
+        return None, None
+    try:
+        w, h = int(match.group(1)), int(match.group(2))
+        if w > 0 and h > 0:
+            return w, h
+    except ValueError:
+        pass
+    return None, None
+
+
+def _norm_meta_values(val: Any) -> List[str]:
+    """Normalize a metadata string or list of strings into lowercase stripped tokens."""
+    if isinstance(val, str):
+        s = val.strip().lower()
+        return [s] if s else []
+    if isinstance(val, (list, tuple, set)):
+        out: List[str] = []
+        for item in val:
+            if isinstance(item, str) and item.strip():
+                out.append(item.strip().lower())
+        return out
+    return []
+
+
+def _aspect_matches(aspect_str: str, width: int, height: int) -> bool:
+    """Check whether width x height matches an aspect ratio string like '16:9' or '9:16'."""
+    m = re.match(r"^\s*(\d+)\s*[:x×/]\s*(\d+)\s*$", aspect_str)
+    if not m:
+        return False
+    aw, ah = int(m.group(1)), int(m.group(2))
+    return aw > 0 and ah > 0 and width * ah == height * aw
+
+
+def _match_dedicated_publisher_profile(
+    registry: Any,
+    cradle_meta: Dict[str, Any],
+    eff_width: Optional[int],
+    eff_height: Optional[int],
+) -> Tuple[Optional[str], bool]:
+    """
+    Match a dedicated publisher profile from registry using profile.metadata.
+    Returns (profile_id, is_ambiguous). Fail-closed when multiple profiles tie.
+    """
+    if registry is None or not cradle_meta:
+        return None, False
+
+    pub_title = str(cradle_meta.get("publisher_title") or "").strip().lower()
+    if not pub_title:
+        return None, False
+
+    pub_format = str(cradle_meta.get("publisher_format_name") or "").strip().lower()
+    cradle_dims = str(cradle_meta.get("dimensions") or "").strip().lower()
+    res_str = f"{eff_width}x{eff_height}" if eff_width and eff_height else None
+
+    best_score = -1
+    winners: List[str] = []
+
+    for profile_id in registry.list_ids():
+        try:
+            loaded = registry.get(profile_id)
+            meta = getattr(loaded.profile, "metadata", None)
+        except Exception:
+            continue
+        if not isinstance(meta, dict):
+            continue
+
+        meta_titles = _norm_meta_values(meta.get("publisher_title"))
+        if not meta_titles or pub_title not in meta_titles:
+            continue
+
+        score = 1
+        meta_formats = _norm_meta_values(meta.get("publisher_format_name"))
+        if meta_formats:
+            if not pub_format or pub_format not in meta_formats:
+                continue
+            score += 2
+
+        meta_dims = _norm_meta_values(meta.get("dimensions"))
+        if meta_dims:
+            dim_candidates = {d for d in (cradle_dims, res_str) if d}
+            if not (dim_candidates & set(meta_dims)):
+                continue
+            score += 1
+
+        meta_aspects = _norm_meta_values(meta.get("aspect_ratio"))
+        if meta_aspects:
+            if not (eff_width and eff_height) or not any(
+                _aspect_matches(a, eff_width, eff_height) for a in meta_aspects
+            ):
+                continue
+            score += 1
+
+        if score > best_score:
+            best_score = score
+            winners = [profile_id]
+        elif score == best_score:
+            winners.append(profile_id)
+
+    if len(winners) == 1:
+        return winners[0], False
+    if len(winners) > 1:
+        return None, True
+    return None, False
+
+
 def infer_spec_params(
     original_name: str,
     width: Optional[int],
     height: Optional[int],
     file_format: Optional[str],
     codec: Optional[str],
+    cradle_meta: Optional[Dict[str, Any]] = None,
 ) -> Tuple[Optional[str], Optional[float]]:
     """
-    Deterministically infer (spec_profile_id, expected_duration_s) from emission metadata
-    and filename conventions. Fail-closed (returns None for profile on ambiguity).
+    Deterministically infer (spec_profile_id, expected_duration_s) from Cradle technical
+    metadata, ffprobe emission metadata, and filename conventions.
+    Fail-closed (returns None for profile on ambiguity).
     """
     name = original_name or ""
     name_lower = name.lower()
-    expected_duration_s = _extract_duration_from_name(name)
+    meta = cradle_meta if isinstance(cradle_meta, dict) else {}
 
+    # 1. Duration cascade: Cradle Dimensions first (ignoring 0), then filename fallback
+    cradle_dims_raw = meta.get("dimensions")
+    expected_duration_s = _extract_duration_from_cradle_dimensions(cradle_dims_raw)
+    if expected_duration_s is None:
+        expected_duration_s = _extract_duration_from_name(name)
+
+    # 2. Resolve effective dimensions (ffprobe + Cradle Dimensions, fail-closed on aspect conflict)
+    ffprobe_has_dims = isinstance(width, int) and isinstance(height, int) and width > 0 and height > 0
+    cradle_w, cradle_h = _extract_res_from_cradle_dimensions(cradle_dims_raw)
+    if ffprobe_has_dims and cradle_w and cradle_h:
+        if width * cradle_h != height * cradle_w:
+            return None, expected_duration_s
+        eff_w, eff_h = width, height
+        has_dims = True
+    elif ffprobe_has_dims:
+        eff_w, eff_h = width, height
+        has_dims = True
+    elif cradle_w and cradle_h:
+        eff_w, eff_h = cradle_w, cradle_h
+        has_dims = True
+    else:
+        eff_w, eff_h = None, None
+        has_dims = False
+
+    # 3. Dedicated publisher profile lookup from YAML registry metadata
+    registry = _load_registry()
+    dedicated_profile, is_ambiguous = _match_dedicated_publisher_profile(
+        registry, meta, eff_w, eff_h
+    )
+    if is_ambiguous:
+        return None, expected_duration_s
+    if dedicated_profile:
+        return dedicated_profile, expected_duration_s
+
+    # 4. Base 5 profiles inference combining Cradle metadata, ffprobe, and filename
     ext = Path(name).suffix.lower()
     fmt_norm = (file_format.value if hasattr(file_format, "value") else str(file_format or "")).strip().lower()
     if not ext and fmt_norm:
         ext = f".{fmt_norm.lstrip('.')}"
 
     codec_norm = (codec or "").strip().lower()
-    has_dims = isinstance(width, int) and isinstance(height, int) and width > 0 and height > 0
+    pub_file_type = str(meta.get("publisher_file_type") or "").strip().lower()
+    pub_title = str(meta.get("publisher_title") or "").strip().lower()
 
-    # 1. Broadcast MOV / MXF / ProRes / MPEG-2
-    if ext in {".mov", ".mxf"} or fmt_norm in {"mov", "mxf", "prores"} or codec_norm in {"prores", "mpeg2video"}:
+    # 4a. Broadcast MOV / MXF / ProRes / MPEG-2
+    if (
+        ext in {".mov", ".mxf"}
+        or fmt_norm in {"mov", "mxf", "prores"}
+        or codec_norm in {"prores", "mpeg2video"}
+        or pub_file_type in {"mov", "mxf", "prores"}
+    ):
         if has_dims:
-            if width == 1920 and height == 1080:
+            if eff_w == 1920 and eff_h == 1080:
                 return "broadcast.hd.1080p25", expected_duration_s
             return None, expected_duration_s
-        if any(tok in name_lower for tok in ("_tv_", "skysports", "broadcast")):
+        if any(tok in name_lower for tok in ("_tv_", "skysports", "broadcast")) or any(
+            tok in pub_title for tok in ("tv", "broadcast", "sky")
+        ):
             return "broadcast.hd.1080p25", expected_duration_s
         return None, expected_duration_s
 
-    # 2. MP4 Digital / Social profiles
-    is_mp4 = ext == ".mp4" or fmt_norm == "mp4"
+    # 4b. MP4 Digital / Social profiles
+    is_mp4 = ext == ".mp4" or fmt_norm == "mp4" or pub_file_type == "mp4"
     if not is_mp4:
         return None, expected_duration_s
 
     if has_dims:
-        if (width, height) in {(1920, 1080), (1280, 720)} or (width * 9 == height * 16):
+        if (eff_w, eff_h) in {(1920, 1080), (1280, 720)} or (eff_w * 9 == eff_h * 16):
             if "_tv_" not in name_lower:
                 return "digital.olv.16x9", expected_duration_s
             return None, expected_duration_s
-        if (width, height) in {(1080, 1920), (1440, 2560), (720, 1280)} or (width * 16 == height * 9):
+        if (eff_w, eff_h) in {(1080, 1920), (1440, 2560), (720, 1280)} or (eff_w * 16 == eff_h * 9):
             return "social.vertical.1080p", expected_duration_s
-        if (width, height) in {(1080, 1080), (1440, 1440)} or (width == height):
+        if (eff_w, eff_h) in {(1080, 1080), (1440, 1440)} or (eff_w == eff_h):
             return "social.square.1x1", expected_duration_s
-        if (width, height) in {(1080, 1350), (1440, 1800)} or (width * 5 == height * 4):
+        if (eff_w, eff_h) in {(1080, 1350), (1440, 1800)} or (eff_w * 5 == eff_h * 4):
             return "social.portrait.4x5", expected_duration_s
         return None, expected_duration_s
 
-    # Fallback when ffprobe dimensions are unavailable
+    # Fallback when dimensions are unavailable
     if "16x9" in name_lower and "_tv_" not in name_lower:
         return "digital.olv.16x9", expected_duration_s
-    if any(tok in name_lower for tok in ("9x16", "reels", "stories", "tiktok", "snapchat", "pinterest")):
+    if any(tok in name_lower for tok in ("9x16", "reels", "stories", "tiktok", "snapchat", "pinterest")) or any(
+        tok in pub_title for tok in ("tiktok", "snapchat")
+    ):
         return "social.vertical.1080p", expected_duration_s
     if "1x1" in name_lower:
         return "social.square.1x1", expected_duration_s
