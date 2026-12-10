@@ -1,5 +1,12 @@
 // frontend/src/services/api.ts
-import { ComparisonJob, FileUpload, HumanVerdictReport, ProfileOption } from "../types"; // ✅ FileInfo → FileUpload
+import {
+  ComparisonJob,
+  CreateSpecProfilePayload,
+  FileUpload,
+  HumanVerdictReport,
+  ProfileDetail,
+  ProfileOption,
+} from "../types"; // ✅ FileInfo → FileUpload
 
 const API_BASE_URL = "/api/v1";
 
@@ -225,6 +232,32 @@ class CompareAPI {
     const response = await fetch(`${API_BASE_URL}/spec-profiles`);
     if (!response.ok) {
       throw new Error("Failed to fetch spec profiles");
+    }
+    return response.json();
+  }
+
+  async getSpecProfileDetail(profileId: string): Promise<ProfileDetail> {
+    const response = await fetch(
+      `${API_BASE_URL}/spec-profiles/${encodeURIComponent(profileId)}`
+    );
+    if (!response.ok) {
+      const errorData = await response.json().catch(() => null);
+      throw new Error(errorData?.detail || "Failed to fetch spec profile detail");
+    }
+    return response.json();
+  }
+
+  async createSpecProfile(payload: CreateSpecProfilePayload): Promise<ProfileOption> {
+    const response = await fetch(`${API_BASE_URL}/spec-profiles`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify(payload),
+    });
+    if (!response.ok) {
+      const errorData = await response.json().catch(() => null);
+      throw new Error(errorData?.detail || "Failed to create spec profile");
     }
     return response.json();
   }

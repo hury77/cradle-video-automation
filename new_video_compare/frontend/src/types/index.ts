@@ -63,6 +63,47 @@ export interface ProfileOption {
   safe_zones: SafeZoneSpec[];
 }
 
+export interface ProfileTechnicalDefaults {
+  resolutions: string[];
+  fps: string[];
+  container_formats: string[];
+  video_codecs: string[];
+  audio_codecs: string[];
+  loudness_target: number;
+  loudness_tol: number;
+  true_peak_max: number;
+}
+
+export interface ProfileDetail extends ProfileOption {
+  source_url?: string;
+  review_by?: string;
+  metadata?: {
+    publisher_title?: string;
+    publisher_format_name?: string;
+  };
+  technical: ProfileTechnicalDefaults;
+}
+
+export interface CreateSpecProfilePayload {
+  base_profile_id: string;
+  profile_id: string;
+  description: string;
+  publisher_title?: string;
+  publisher_format_name?: string;
+  source_url?: string;
+  review_by?: string;
+  resolutions?: string[];
+  fps?: string[];
+  container_formats?: string[];
+  video_codecs?: string[];
+  audio_codecs?: string[];
+  loudness_target?: number;
+  loudness_tol?: number;
+  true_peak_max?: number;
+  safe_zones?: SafeZoneSpec[];
+  overwrite?: boolean;
+}
+
 export interface HumanFlagItem {
   code: string;
   blocking: boolean;

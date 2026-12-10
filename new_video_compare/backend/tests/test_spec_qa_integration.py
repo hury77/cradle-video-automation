@@ -372,3 +372,142 @@ def test_infer_spec_params_empty_cradle_meta_fallback_and_missing_ffprobe():
     assert dur_conflict == 15.0
 
 
+def test_create_custom_profile_clones_saves_yaml_with_publisher_and_safe_zones(tmp_path):
+    import shutil
+    import yaml
+
+    # Copy one base profile into tmp_path so tests are isolated from real profiles dir
+    src_base = Path("/Users/hubert.rycaj/Documents/spec-qa-engine/profiles/video/social_9x16_1080p.yaml")
+    shutil.copy2(src_base, tmp_path / "social_9x16_1080p.yaml")
+
+    with patch.object(spec_qa_service.settings, "spec_profiles_dir", tmp_path):
+        spec_qa_service.reload_registry(profiles_dir=tmp_path)
+        created = spec_qa_service.create_custom_profile(
+            {
+                "base_profile_id": "social.vertical.1080p",
+                "profile_id": "google.pmax.vertical",
+                "description": "Google PMax 9:16 1080p",
+                "publisher_title": "Google",
+                "publisher_format_name": "PMax Vertical",
+                "source_url": "https://support.google.com/google-ads/answer/123",
+                "review_by": "2026-12-10",
+                "resolutions": ["1080x1920"],
+                "loudness_target": -16,
+                "loudness_tol": 1,
+                "true_peak_max": -1,
+                "safe_zones": [
+                    {
+                        "name": "pmax_safe",
+                        "top_pct": 12,
+                        "bottom_pct": 22,
+                        "left_pct": 5,
+                        "right_pct": 5,
+                    },
+                    {
+                        "name": "cta_box",
+                        "x_pct": 10,
+                        "y_pct": 80,
+                        "w_pct": 80,
+                        "h_pct": 15,
+                    },
+                ],
+            },
+            profiles_dir=tmp_path,
+        )
+
+        assert created["profile_id"] == "google.pmax.vertical"
+        assert created["description"] == "Google PMax 9:16 1080p"
+        assert len(created["safe_zones"]) == 2
+
+        saved_file = tmp_path / "google.pmax.vertical.yaml"
+        assert saved_file.is_file()
+        raw_text = saved_file.read_text(encoding="utf-8")
+        assert "publisher_title: Google" in raw_text
+        assert "-16.0" in raw_text
+        assert "12.0" in raw_text
+
+        parsed = yaml.safe_load(raw_text)
+        assert parsed["profile_id"] == "google.pmax.vertical"
+        assert parsed["source"]["url"] == "https://support.google.com/google-ads/answer/123"
+        assert parsed["review"]["reviewed_on"] == "2026-12-10"
+        assert parsed["rules"]["audio.loudness.integrated"]["target"] == -16.0
+
+        # Publisher metadata matching works via infer_spec_params
+        matched_id, _ = spec_qa_service.infer_spec_params(
+            "GENERIC_emis.mp4",
+            1080,
+            1920,
+            "MP4",
+            "h264",
+            cradle_meta={
+                "publisher_title": "google",
+                "publisher_format_name": "pmax vertical",
+            },
+        )
+        assert matched_id == "google.pmax.vertical"
+
+
+def test_post_spec_profile_endpoint_conflict_validation_and_path_traversal(tmp_path):
+    import shutil
+
+    src_base = Path("/Users/hubert.rycaj/Documents/spec-qa-engine/profiles/video/digital_olv_16x9.yaml")
+    shutil.copy2(src_base, tmp_path / "digital_olv_16x9.yaml")
+
+    with patch.object(spec_qa_service.settings, "spec_profiles_dir", tmp_path):
+        spec_qa_service.reload_registry(profiles_dir=tmp_path)
+        with TestClient(app) as client:
+            # 1. Path traversal blocked (422)
+            resp_trav = client.post(
+                "/api/v1/spec-profiles",
+                json={
+                    "base_profile_id": "digital.olv.16x9",
+                    "profile_id": "../evil.profile",
+                    "description": "Traversal",
+                },
+            )
+            assert resp_trav.status_code == 422
+
+            # 2. Invalid Pydantic schema (safe_zones sum >= 100%) -> 422
+            resp_invalid = client.post(
+                "/api/v1/spec-profiles",
+                json={
+                    "base_profile_id": "digital.olv.16x9",
+                    "profile_id": "custom.bad.zones",
+                    "description": "Bad zones",
+                    "safe_zones": [
+                        {
+                            "name": "bad_margin",
+                            "top_pct": 60.0,
+                            "bottom_pct": 50.0,
+                            "left_pct": 5.0,
+                            "right_pct": 5.0,
+                        }
+                    ],
+                },
+            )
+            assert resp_invalid.status_code == 422
+
+            # 3. Valid creation -> 201
+            resp_ok = client.post(
+                "/api/v1/spec-profiles",
+                json={
+                    "base_profile_id": "digital.olv.16x9",
+                    "profile_id": "custom.olv.client",
+                    "description": "Client OLV",
+                },
+            )
+            assert resp_ok.status_code == 201
+            assert resp_ok.json()["profile_id"] == "custom.olv.client"
+
+            # 4. Duplicate without overwrite -> 409 Conflict
+            resp_conflict = client.post(
+                "/api/v1/spec-profiles",
+                json={
+                    "base_profile_id": "digital.olv.16x9",
+                    "profile_id": "custom.olv.client",
+                    "description": "Duplicate",
+                },
+            )
+            assert resp_conflict.status_code == 409
+
+
