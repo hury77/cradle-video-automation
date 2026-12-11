@@ -1054,3 +1054,92 @@ profiles:
         bottom_pct: 10.0
         left_pct: 10.0
         right_pct: 10.0
+
+  # Pan-EMEA / Global Social — X (formerly Twitter)
+  - profile_id: "x.video.16x9"
+    base_profile_id: "digital.olv.16x9"
+    description: "X (Twitter) Landscape Video Ad 16:9 (1920x1080 / 1280x720, H.264/AAC, -14.0 ± 3.0 LUFS, -1.0 dBTP)"
+    publisher_title: "X"
+    publisher_aliases:
+      - "Twitter"
+      - "X (Twitter)"
+      - "X Ads"
+      - "Twitter Ads"
+    logo: "x.png"
+    source_url: "https://help.x.com/en/business-and-advertising/creative-ad-specifications"
+    review_by: "2027-06-11"
+    container_formats:
+      - "mp4"
+      - "mov"
+    video_codecs:
+      - "h264"
+    resolutions:
+      - "1920x1080"
+      - "1280x720"
+    loudness_target: -14.0
+    loudness_tol: 3.0
+    true_peak_max: -1.0
+
+  - profile_id: "x.video.1x1"
+    base_profile_id: "social.square.1x1"
+    description: "X (Twitter) Square Video Ad 1:1 (1080x1080 / 1200x1200 / 1440x1440, H.264/AAC, -14.0 ± 3.0 LUFS, -1.0 dBTP)"
+    publisher_title: "X"
+    publisher_aliases:
+      - "Twitter"
+      - "X (Twitter)"
+      - "X Ads"
+      - "Twitter Ads"
+    logo: "x.png"
+    source_url: "https://help.x.com/en/business-and-advertising/creative-ad-specifications"
+    review_by: "2027-06-11"
+    container_formats:
+      - "mp4"
+      - "mov"
+    video_codecs:
+      - "h264"
+    resolutions:
+      - "1080x1080"
+      - "1200x1200"
+      - "1440x1440"
+    loudness_target: -14.0
+    loudness_tol: 3.0
+    true_peak_max: -1.0
+
+  - profile_id: "x.vertical.9x16"
+    base_profile_id: "social.vertical.1080p"
+    description: "X (Twitter) Vertical Video Ad 9:16 (1080x1920, H.264/AAC, -14.0 ± 3.0 LUFS, -1.0 dBTP)"
+    publisher_title: "X"
+    publisher_aliases:
+      - "Twitter"
+      - "X (Twitter)"
+      - "X Ads"
+      - "Twitter Ads"
+    logo: "x.png"
+    source_url: "https://help.x.com/en/business-and-advertising/creative-ad-specifications"
+    review_by: "2027-06-11"
+    container_formats:
+      - "mp4"
+      - "mov"
+    video_codecs:
+      - "h264"
+    resolutions:
+      - "1080x1920"
+    loudness_target: -14.0
+    loudness_tol: 3.0
+    true_peak_max: -1.0
+    safe_zones:
+      - name: "x_vertical_safe"
+        top_pct: 10.0
+        bottom_pct: 20.0
+        left_pct: 5.0
+        right_pct: 14.0
+      - name: "x_right_action_bar"
+        x_pct: 86.0
+        y_pct: 40.0
+        w_pct: 14.0
+        h_pct: 40.0
+      - name: "x_bottom_cta"
+        x_pct: 0.0
+        y_pct: 80.0
+        w_pct: 100.0
+        h_pct: 20.0
