@@ -984,3 +984,73 @@ profiles:
         bottom_pct: 10.0
         left_pct: 10.0
         right_pct: 10.0
+
+  # Benelux — DPG Media (OLV/BVOD & Broadcast TV)
+  - profile_id: "benelux.dpgmedia.olv.16x9"
+    base_profile_id: "digital.olv.16x9"
+    description: "DPG Media Benelux OLV / BVOD 16:9 (1920x1080, 25 fps, H.264, EBU R128 -23.0 ± 1.0 LUFS, -1.0 dBTP)"
+    publisher_title: "DPG Media"
+    publisher_aliases:
+      - "dpgmedia"
+      - "DPG Media Nederland"
+      - "DPG Media Belgium"
+      - "VTM GO"
+      - "NU.nl"
+      - "AD.nl"
+      - "HLN"
+      - "HLN.be"
+    logo: "dpgmedia.png"
+    review_by: "2027-06-11"
+    container_formats:
+      - "mp4"
+      - "mov"
+    video_codecs:
+      - "h264"
+    resolutions:
+      - "1920x1080"
+    fps:
+      - "25/1"
+    loudness_target: -23.0
+    loudness_tol: 1.0
+    true_peak_max: -1.0
+
+  - profile_id: "be.dpgmedia.tv.1080i25"
+    base_profile_id: "broadcast.hd.1080p25"
+    description: "DPG Media Belgium Broadcast TV 1080i25 (EBU R128 -23.0 ± 0.5 LUFS, -1.0 dBTP, 1920x1080, 25 fps)"
+    publisher_title: "DPG Media"
+    publisher_format_name: "TV"
+    publisher_aliases:
+      - "dpgmedia"
+      - "VTM"
+      - "VTM 2"
+      - "VTM 3"
+      - "VTM 4"
+      - "DPG Media Belgium"
+    logo: "dpgmedia.png"
+    review_by: "2027-06-11"
+    container_formats:
+      - "mxf"
+      - "mov"
+      - "mp4"
+    video_codecs:
+      - "h264"
+      - "prores"
+      - "mpeg2video"
+    resolutions:
+      - "1920x1080"
+    fps:
+      - "25/1"
+    loudness_target: -23.0
+    loudness_tol: 0.5
+    true_peak_max: -1.0
+    safe_zones:
+      - name: "action_safe"
+        top_pct: 3.5
+        bottom_pct: 3.5
+        left_pct: 3.5
+        right_pct: 3.5
+      - name: "title_safe"
+        top_pct: 10.0
+        bottom_pct: 10.0
+        left_pct: 10.0
+        right_pct: 10.0
