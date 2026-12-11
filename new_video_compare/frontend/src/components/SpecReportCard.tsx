@@ -8,10 +8,21 @@ import {
   XCircleIcon,
 } from "@heroicons/react/24/outline";
 import { HumanCheckItem, HumanVerdictReport } from "../types";
+import { Language } from "../utils/translations";
+import {
+  translateSpecCheckDescription,
+  translateSpecCheckLabel,
+  translateSpecFlag,
+  translateSpecSkipReason,
+  translateSpecSourceLabel,
+  translateSpecStatusLabel,
+  translateSpecSummary,
+} from "../utils/reportTranslations";
 
 interface SpecReportCardProps {
   report?: HumanVerdictReport | null;
   skipReason?: string | null;
+  lang?: Language;
 }
 
 const VERDICT_STYLES: Record<
@@ -71,10 +82,11 @@ export const cleanCheckItemMessage = (raw?: string | null): string => {
   return raw ?? "";
 };
 
-const CheckItemRow: React.FC<{ item: HumanCheckItem; tone: "fail" | "review" | "pass" | "info" }> = ({
-  item,
-  tone,
-}) => {
+const CheckItemRow: React.FC<{
+  item: HumanCheckItem;
+  tone: "fail" | "review" | "pass" | "info";
+  lang: Language;
+}> = ({ item, tone, lang }) => {
   const toneClasses = {
     fail: "bg-rose-50 dark:bg-rose-950/30 border-rose-200 dark:border-rose-900/40",
     review: "bg-amber-50 dark:bg-amber-950/30 border-amber-200 dark:border-amber-900/40",
@@ -103,15 +115,18 @@ const CheckItemRow: React.FC<{ item: HumanCheckItem; tone: "fail" | "review" | "
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <span className="text-sm font-bold text-slate-900 dark:text-white">
-              {item.label}
+              {translateSpecCheckLabel(item.label, lang)}
             </span>
             <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
-              {item.source_label}
+              {translateSpecSourceLabel(item.source_label, lang)}
             </span>
           </div>
           <p className="mt-1 text-xs text-slate-700 dark:text-slate-300 leading-relaxed">
-            {cleanCheckItemMessage(
-              item.description ?? (item as { message?: string }).message
+            {translateSpecCheckDescription(
+              cleanCheckItemMessage(
+                item.description ?? (item as { message?: string }).message
+              ),
+              lang
             )}
           </p>
         </div>
@@ -120,7 +135,11 @@ const CheckItemRow: React.FC<{ item: HumanCheckItem; tone: "fail" | "review" | "
   );
 };
 
-const SpecReportCard: React.FC<SpecReportCardProps> = ({ report, skipReason }) => {
+const SpecReportCard: React.FC<SpecReportCardProps> = ({
+  report,
+  skipReason,
+  lang = "PL",
+}) => {
   const [showPassed, setShowPassed] = useState(false);
 
   if (!report) {
@@ -132,19 +151,18 @@ const SpecReportCard: React.FC<SpecReportCardProps> = ({ report, skipReason }) =
         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 pb-3 border-b border-amber-200/70 dark:border-amber-900/40">
           <div className="flex flex-wrap items-center gap-2.5">
             <h3 className="text-base font-black text-slate-900 dark:text-white tracking-tight">
-              Raport specyfikacji technicznej (emisja) — Pominięto
+              {lang === "EN"
+                ? "Technical Specification Report (Emission) — Skipped"
+                : "Raport specyfikacji technicznej (emisja) — Pominięto"}
             </h3>
             <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-bold border bg-amber-100 text-amber-800 dark:bg-amber-950/70 dark:text-amber-300 border-amber-300 dark:border-amber-800">
-              POMINIĘTO
+              {lang === "EN" ? "SKIPPED" : "POMINIĘTO"}
             </span>
           </div>
         </div>
         <div className="mt-3 flex items-start gap-2.5 text-sm text-slate-700 dark:text-slate-300">
           <ExclamationTriangleIcon className="w-5 h-5 mt-0.5 flex-shrink-0 text-amber-600 dark:text-amber-400" />
-          <p>
-            {skipReason ||
-              "Nie dopasowano automatycznie profilu specyfikacji technicznej dla tego pliku emisji."}
-          </p>
+          <p>{translateSpecSkipReason(skipReason, lang)}</p>
         </div>
       </div>
     );
@@ -173,12 +191,14 @@ const SpecReportCard: React.FC<SpecReportCardProps> = ({ report, skipReason }) =
         <div>
           <div className="flex flex-wrap items-center gap-2.5">
             <h3 className="text-base font-black text-slate-900 dark:text-white tracking-tight">
-              Raport specyfikacji technicznej (emisja)
+              {lang === "EN"
+                ? "Technical Specification Report (Emission)"
+                : "Raport specyfikacji technicznej (emisja)"}
             </h3>
             <span
               className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-bold border ${style.badge}`}
             >
-              {report.status_label}
+              {translateSpecStatusLabel(report.status_label, report.verdict, lang)}
             </span>
             {safeSourceUrl && (
               <a
@@ -187,60 +207,64 @@ const SpecReportCard: React.FC<SpecReportCardProps> = ({ report, skipReason }) =
                 rel="noopener noreferrer"
                 className="inline-flex items-center px-2 py-0.5 rounded-md text-[11px] font-semibold text-indigo-600 dark:text-indigo-400 hover:text-indigo-700 dark:hover:text-indigo-300 hover:underline bg-indigo-50/70 dark:bg-indigo-950/40 border border-indigo-200/80 dark:border-indigo-800/60 transition-colors"
               >
-                Źródło specyfikacji ↗
+                {lang === "EN" ? "Specification Source ↗" : "Źródło specyfikacji ↗"}
               </a>
             )}
           </div>
           {report.profile_id && (
             <p className="mt-1 text-xs text-slate-600 dark:text-slate-300">
-              Profil: <strong className="font-mono">{report.profile_id}</strong>
+              {lang === "EN" ? "Profile:" : "Profil:"}{" "}
+              <strong className="font-mono">{report.profile_id}</strong>
               {report.profile_description ? ` — ${report.profile_description}` : ""}
             </p>
           )}
         </div>
         <div className="flex items-center gap-3 text-xs font-bold">
           <span className="text-rose-600 dark:text-rose-400">
-            Błędy: {report.failed_items.length}
+            {lang === "EN" ? "Errors" : "Błędy"}: {report.failed_items.length}
           </span>
           <span className="text-amber-600 dark:text-amber-400">
-            Do weryfikacji: {report.review_items.length}
+            {lang === "EN" ? "To Review" : "Do weryfikacji"}: {report.review_items.length}
           </span>
           <span className="text-emerald-600 dark:text-emerald-400">
-            Zaliczone: {report.passed_items.length}
+            {lang === "EN" ? "Passed" : "Zaliczone"}: {report.passed_items.length}
           </span>
         </div>
       </div>
 
       <p className="mt-3 text-sm font-medium text-slate-800 dark:text-slate-200">
-        {report.summary}
+        {translateSpecSummary(report.summary, lang)}
       </p>
 
       {visibleFlags.length > 0 && (
         <div className="mt-4 space-y-2">
-          {visibleFlags.map((flag) => (
-            <div
-              key={flag.code}
-              className={`rounded-xl border px-3.5 py-2.5 text-xs ${
-                flag.blocking
-                  ? "bg-amber-50 dark:bg-amber-950/40 border-amber-300 dark:border-amber-800 text-amber-900 dark:text-amber-200"
-                  : "bg-slate-50 dark:bg-[#12131c] border-slate-200 dark:border-white/10 text-slate-700 dark:text-slate-300"
-              }`}
-            >
-              <div className="font-bold">{flag.label}</div>
-              <div className="mt-0.5 opacity-90">{flag.description}</div>
-            </div>
-          ))}
+          {visibleFlags.map((rawFlag) => {
+            const flag = translateSpecFlag(rawFlag, lang);
+            return (
+              <div
+                key={flag.code}
+                className={`rounded-xl border px-3.5 py-2.5 text-xs ${
+                  flag.blocking
+                    ? "bg-amber-50 dark:bg-amber-950/40 border-amber-300 dark:border-amber-800 text-amber-900 dark:text-amber-200"
+                    : "bg-slate-50 dark:bg-[#12131c] border-slate-200 dark:border-white/10 text-slate-700 dark:text-slate-300"
+                }`}
+              >
+                <div className="font-bold">{flag.label}</div>
+                <div className="mt-0.5 opacity-90">{flag.description}</div>
+              </div>
+            );
+          })}
         </div>
       )}
 
       {report.failed_items.length > 0 && (
         <div className="mt-5">
           <h4 className="text-xs font-black uppercase tracking-wider text-rose-700 dark:text-rose-300 mb-2.5">
-            Niezgodności ({report.failed_items.length})
+            {lang === "EN" ? "Failed Checks" : "Niezgodności"} ({report.failed_items.length})
           </h4>
           <div className="grid grid-cols-1 md:grid-cols-2 gap-2" data-testid="spec-failed-list">
             {report.failed_items.map((item) => (
-              <CheckItemRow key={item.rule_id} item={item} tone="fail" />
+              <CheckItemRow key={item.rule_id} item={item} tone="fail" lang={lang} />
             ))}
           </div>
         </div>
@@ -249,11 +273,11 @@ const SpecReportCard: React.FC<SpecReportCardProps> = ({ report, skipReason }) =
       {report.review_items.length > 0 && (
         <div className="mt-5">
           <h4 className="text-xs font-black uppercase tracking-wider text-amber-700 dark:text-amber-300 mb-2.5">
-            Wymagają ręcznej weryfikacji ({report.review_items.length})
+            {lang === "EN" ? "Manual Review Required" : "Wymagają ręcznej weryfikacji"} ({report.review_items.length})
           </h4>
           <div className="grid grid-cols-1 md:grid-cols-2 gap-2" data-testid="spec-review-list">
             {report.review_items.map((item) => (
-              <CheckItemRow key={item.rule_id} item={item} tone="review" />
+              <CheckItemRow key={item.rule_id} item={item} tone="review" lang={lang} />
             ))}
           </div>
         </div>
@@ -266,7 +290,9 @@ const SpecReportCard: React.FC<SpecReportCardProps> = ({ report, skipReason }) =
             onClick={() => setShowPassed((prev) => !prev)}
             className="w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl bg-slate-100/80 dark:bg-[#12131c] hover:bg-slate-200/70 dark:hover:bg-slate-800/70 border border-slate-200 dark:border-white/10 text-xs font-bold text-slate-700 dark:text-slate-200 transition-colors"
           >
-            <span>Zaliczone kontrole ({report.passed_items.length})</span>
+            <span>
+              {lang === "EN" ? "Passed Checks" : "Zaliczone kontrole"} ({report.passed_items.length})
+            </span>
             {showPassed ? (
               <ChevronUpIcon className="w-4 h-4" />
             ) : (
@@ -276,7 +302,7 @@ const SpecReportCard: React.FC<SpecReportCardProps> = ({ report, skipReason }) =
           {showPassed && (
             <div className="mt-2.5 grid grid-cols-1 md:grid-cols-2 gap-2">
               {report.passed_items.map((item) => (
-                <CheckItemRow key={item.rule_id} item={item} tone="pass" />
+                <CheckItemRow key={item.rule_id} item={item} tone="pass" lang={lang} />
               ))}
             </div>
           )}

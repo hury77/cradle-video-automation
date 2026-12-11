@@ -1,6 +1,10 @@
 import React, { useState, useEffect } from "react";
 import { translations, Language } from "../utils/translations";
 import { HumanVerdictReport } from "../types";
+import {
+  translateQaVerdictReasoning,
+  translateSpecSummary,
+} from "../utils/reportTranslations";
 
 interface QAVerdictPanelProps {
   jobId: number;
@@ -53,14 +57,14 @@ const QAVerdictPanel: React.FC<QAVerdictPanelProps> = ({ jobId, clientName, lang
   const requiresSpecFailConfirmation = hasSpecFail && verdict === "approve";
 
   const handleSave = async () => {
-    if (!verdict) { setError("Select a verdict before saving."); return; }
+    if (!verdict) { setError(t.selectVerdictError); return; }
     if (requiresSpecFailConfirmation) {
       if (!confirmSpecFailApprove) {
-        setError("Potwierdź akceptację mimo niezgodności ze specyfikacją techniczną.");
+        setError(t.confirmSpecFailError);
         return;
       }
       if (!comment.trim() && !overrideReason.trim()) {
-        setError("Wpisz uzasadnienie w komentarzu QA lub powodzie nadpisania przed zatwierdzeniem niezgodnego pliku.");
+        setError(t.specFailJustificationError);
         return;
       }
     }
@@ -98,7 +102,7 @@ const QAVerdictPanel: React.FC<QAVerdictPanelProps> = ({ jobId, clientName, lang
       localStorage.removeItem("cradle-auto-video-compare");
       if (onSaveSuccess) setTimeout(onSaveSuccess, 2000);
     } catch (e: any) {
-      setError(`Save error: ${e.message}`);
+      setError(`${t.saveErrorPrefix}: ${e.message}`);
     } finally {
       setSaving(false);
     }
@@ -166,14 +170,16 @@ const QAVerdictPanel: React.FC<QAVerdictPanelProps> = ({ jobId, clientName, lang
           {existingDecision.ai_reasoning && (
             <div className="mb-3 rounded-xl bg-slate-50 dark:bg-[#12131c] border border-slate-200 dark:border-white/10 px-4 py-3">
               <p className="text-xs font-black text-slate-700 dark:text-slate-300 uppercase tracking-wider mb-1">📋 {t.decisionRationale}</p>
-              <p className="text-xs font-medium text-slate-700 dark:text-slate-300 leading-relaxed">{existingDecision.ai_reasoning}</p>
+              <p className="text-xs font-medium text-slate-700 dark:text-slate-300 leading-relaxed">
+                {translateQaVerdictReasoning(existingDecision.ai_reasoning, lang)}
+              </p>
             </div>
           )}
 
           {/* Override Reason (if human overrode AI) */}
           {isHumanOverride && existingDecision.override_reason && (
             <div className="mb-3 rounded-xl bg-slate-50 dark:bg-[#12131c] border border-slate-200 dark:border-white/10 px-4 py-3">
-              <p className="text-xs font-black text-slate-700 dark:text-slate-300 uppercase tracking-wider mb-1">✏️ Override Reason</p>
+              <p className="text-xs font-black text-slate-700 dark:text-slate-300 uppercase tracking-wider mb-1">✏️ {t.overrideReasonLabel}</p>
               <p className="text-xs font-medium text-slate-700 dark:text-slate-300 leading-relaxed">{existingDecision.override_reason}</p>
             </div>
           )}
@@ -181,7 +187,7 @@ const QAVerdictPanel: React.FC<QAVerdictPanelProps> = ({ jobId, clientName, lang
           {/* QA Comment */}
           {existingDecision.comment && (
             <div className="mb-4 rounded-xl bg-slate-50 dark:bg-[#12131c] border border-slate-200 dark:border-white/10 px-4 py-3">
-              <p className="text-xs font-black text-slate-500 dark:text-slate-400 uppercase tracking-wider mb-1">💬 QA Comment</p>
+              <p className="text-xs font-black text-slate-500 dark:text-slate-400 uppercase tracking-wider mb-1">💬 {t.qaCommentLabel}</p>
               <p className="text-xs font-medium text-slate-700 dark:text-slate-300 leading-relaxed">{existingDecision.comment}</p>
             </div>
           )}
@@ -207,8 +213,8 @@ const QAVerdictPanel: React.FC<QAVerdictPanelProps> = ({ jobId, clientName, lang
           <div className="flex items-center space-x-3">
             <span className="text-2xl">📋</span>
             <div>
-              <h2 className="text-xl font-black text-slate-900 dark:text-white">QA Decision</h2>
-              {clientName && <p className="text-xs font-bold text-slate-500 dark:text-slate-400">Client: <span className="font-bold text-slate-700 dark:text-slate-200">{clientName}</span></p>}
+              <h2 className="text-xl font-black text-slate-900 dark:text-white">{t.qaDecisionTitle}</h2>
+              {clientName && <p className="text-xs font-bold text-slate-500 dark:text-slate-400">{t.client}: <span className="font-bold text-slate-700 dark:text-slate-200">{clientName}</span></p>}
             </div>
           </div>
           {isAiDecision && (
@@ -222,7 +228,9 @@ const QAVerdictPanel: React.FC<QAVerdictPanelProps> = ({ jobId, clientName, lang
         {isAiDecision && existingDecision?.ai_reasoning && (
           <div className="mb-4 rounded-xl bg-slate-50 dark:bg-[#12131c] border border-slate-200 dark:border-white/10 px-4 py-3">
             <p className="text-xs font-black text-slate-700 dark:text-slate-300 uppercase tracking-wider mb-1">📋 {t.originalDecisionRationale}</p>
-            <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed italic">{existingDecision.ai_reasoning}</p>
+            <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed italic">
+              {translateQaVerdictReasoning(existingDecision.ai_reasoning, lang)}
+            </p>
           </div>
         )}
 
@@ -243,10 +251,13 @@ const QAVerdictPanel: React.FC<QAVerdictPanelProps> = ({ jobId, clientName, lang
         {requiresSpecFailConfirmation && (
           <div className="mb-4 rounded-xl border-2 border-rose-300 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/40 p-4 text-xs text-rose-900 dark:text-rose-200">
             <p className="font-black uppercase tracking-wider text-rose-700 dark:text-rose-300 mb-1">
-              ⚠️ Uwaga: Plik nie spełnia specyfikacji technicznej
+              ⚠️ {t.specFailWarningTitle}
             </p>
             <p className="mb-3 opacity-90">
-              {specQaReport?.summary || "Walidacja techniczna wykryła błędy w pliku emisji."} Aby mimo to zatwierdzić (Approve), zaznacz potwierdzenie i wpisz uzasadnienie poniżej.
+              {specQaReport?.summary
+                ? translateSpecSummary(specQaReport.summary, lang)
+                : t.specFailWarningFallback}{" "}
+              {t.specFailWarningPrompt}
             </p>
             <label className="flex items-start gap-2 font-bold cursor-pointer">
               <input
@@ -255,7 +266,7 @@ const QAVerdictPanel: React.FC<QAVerdictPanelProps> = ({ jobId, clientName, lang
                 onChange={(e) => { setConfirmSpecFailApprove(e.target.checked); setError(null); }}
                 className="mt-0.5 rounded border-rose-400 text-rose-600 focus:ring-rose-500"
               />
-              <span>Potwierdzam akceptację mimo niezgodności ze specyfikacją techniczną</span>
+              <span>{t.specFailConfirmCheckbox}</span>
             </label>
           </div>
         )}
@@ -279,13 +290,13 @@ const QAVerdictPanel: React.FC<QAVerdictPanelProps> = ({ jobId, clientName, lang
         {/* QA Comment */}
         <div className="mb-4">
           <label className="block text-xs font-bold text-slate-700 dark:text-slate-200 mb-1">
-            QA Comment <span className="text-slate-400 font-medium">(notes for the team, visible in knowledge base)</span>
+            {t.qaCommentLabel} <span className="text-slate-400 font-medium">({t.qaCommentHint})</span>
           </label>
           <textarea
             value={comment}
             onChange={(e) => { setComment(e.target.value); setSaved(false); }}
             rows={3}
-            placeholder="e.g. 'Background color difference at 0:04-0:07, acceptable compression artifact. Audio identical.'"
+            placeholder={t.qaCommentPlaceholder}
             className="w-full rounded-xl border border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-[#12131c] px-4 py-2.5 text-xs font-medium text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-400 resize-none transition"
           />
         </div>
@@ -297,12 +308,12 @@ const QAVerdictPanel: React.FC<QAVerdictPanelProps> = ({ jobId, clientName, lang
           {existingDecision && isEditing && (
             <button onClick={handleCancel}
               className="flex-none py-3 px-5 rounded-xl font-bold text-xs bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-white/10 transition-all">
-              Cancel
+              {t.cancelBtn}
             </button>
           )}
           <button onClick={handleSave} disabled={saving || !verdict}
             className={`flex-1 py-3 rounded-xl text-white font-black text-xs uppercase tracking-wider transition-all shadow-md ${saving || !verdict ? "bg-slate-300 dark:bg-slate-800 cursor-not-allowed text-slate-500" : "bg-gradient-to-r from-[#350F9C] to-[#4960E6] hover:opacity-90 active:scale-[0.98]"}`}>
-            {saving ? "Saving..." : isAiDecision ? "💾 Save as Human Override" : "💾 Save decision and continue automation"}
+            {saving ? t.savingBtn : isAiDecision ? `💾 ${t.saveOverrideBtn}` : `💾 ${t.saveDecisionBtn}`}
           </button>
         </div>
       </div>

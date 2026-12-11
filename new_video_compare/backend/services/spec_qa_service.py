@@ -581,10 +581,13 @@ def explain_spec_skip_reason(
     file_format: Optional[str],
     codec: Optional[str],
     cradle_meta: Optional[Dict[str, Any]] = None,
+    lang: str = "pl",
 ) -> str:
     """
     Build a concise human-readable diagnostic reason when infer_spec_params returns None.
+    Supports 'pl' (default) and 'en'.
     """
+    is_en = str(lang or "pl").strip().lower() == "en"
     meta = cradle_meta if isinstance(cradle_meta, dict) else {}
     pub_title = str(meta.get("publisher_title") or "").strip()
     pub_format = str(meta.get("publisher_format_name") or "").strip()
@@ -594,6 +597,12 @@ def explain_spec_skip_reason(
 
     if ffprobe_has_dims and cradle_w and cradle_h:
         if width * cradle_h != height * cradle_w:
+            if is_en:
+                pub_part = f" for publisher '{pub_title}'" if pub_title else ""
+                return (
+                    f"Aspect ratio conflict{pub_part}: file dimensions ({width}x{height}) "
+                    f"do not match Cradle metadata ({cradle_w}x{cradle_h})."
+                )
             pub_part = f" dla wydawcy '{pub_title}'" if pub_title else ""
             return (
                 f"Konflikt proporcji{pub_part}: wymiary pliku ({width}x{height}) "
@@ -607,15 +616,25 @@ def explain_spec_skip_reason(
     else:
         eff_w, eff_h = None, None
 
-    dims_str = f"{eff_w}x{eff_h}" if eff_w and eff_h else "brak wymiarów"
+    dims_str = (
+        f"{eff_w}x{eff_h}"
+        if eff_w and eff_h
+        else ("no dimensions" if is_en else "brak wymiarów")
+    )
     fmt_norm = (file_format.value if hasattr(file_format, "value") else str(file_format or "")).strip().lower()
     ext = Path(original_name or "").suffix.lstrip(".").lower()
-    fmt_str = fmt_norm or ext or "nieznany format"
+    fmt_str = fmt_norm or ext or ("unknown format" if is_en else "nieznany format")
 
     registry = _load_registry()
     _, is_ambiguous = _match_dedicated_publisher_profile(registry, meta, eff_w, eff_h)
     if is_ambiguous:
-        pub_label = f"{pub_title} ({pub_format})" if pub_format else (pub_title or "nieznany")
+        unknown_pub = "unknown" if is_en else "nieznany"
+        pub_label = f"{pub_title} ({pub_format})" if pub_format else (pub_title or unknown_pub)
+        if is_en:
+            return (
+                f"Ambiguous profile match for publisher '{pub_label}' "
+                f"(dimensions: {dims_str}, format: {fmt_str}) — skipped (fail-closed)."
+            )
         return (
             f"Niejednoznaczne dopasowanie profilu dla wydawcy '{pub_label}' "
             f"(wymiary: {dims_str}, format: {fmt_str}) — pominięto (fail-closed)."
@@ -623,11 +642,21 @@ def explain_spec_skip_reason(
 
     if pub_title:
         pub_label = f"{pub_title} ({pub_format})" if pub_format else pub_title
+        if is_en:
+            return (
+                f"No matching specification profile for publisher '{pub_label}' "
+                f"(dimensions: {dims_str}, format: {fmt_str})."
+            )
         return (
             f"Brak pasującego profilu specyfikacji dla wydawcy '{pub_label}' "
             f"(wymiary: {dims_str}, format: {fmt_str})."
         )
 
+    if is_en:
+        return (
+            f"No specification profile automatically matched "
+            f"(publisher: none, dimensions: {dims_str}, format: {fmt_str})."
+        )
     return (
         f"Nie dopasowano automatycznie profilu specyfikacji "
         f"(wydawca: brak, wymiary: {dims_str}, format: {fmt_str})."

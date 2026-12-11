@@ -1935,6 +1935,7 @@ const VideoComparison: React.FC<VideoComparisonProps> = ({ job, onJobReanalyzed,
         <SpecReportCard
           report={results?.spec_qa_report || null}
           skipReason={results?.spec_qa_skip_reason || null}
+          lang={lang}
         />
       )}
 

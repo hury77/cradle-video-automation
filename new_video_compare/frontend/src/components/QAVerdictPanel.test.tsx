@@ -77,4 +77,41 @@ describe("QAVerdictPanel decided_by support", () => {
       await screen.findByText("AI Analyst (Agent 2) — automatic decision")
     ).toBeInTheDocument();
   });
+
+  test("renders Polish and English UI and translates DB-persisted Polish ai_reasoning on PL/EN switch", async () => {
+    const polishReasoning =
+      "Obraz: zgodny (similarity=0.9990, 0 różnych klatek). Długość plików zgodna (różnica 0.00s). Audio: zgodne spektralnie (similarity=0.9950). Głośność: OK (|LUFS diff|=0.10 dB, norma <= 3.0 dB). Końcowy werdykt: APPROVE.";
+
+    (global as any).fetch = jest.fn().mockResolvedValueOnce({
+      ok: true,
+      json: async () => ({
+        exists: true,
+        verdict: "approve",
+        reasoning: polishReasoning,
+        ai_reasoning: polishReasoning,
+        comment: "OK",
+        decided_by: "deterministic_rules_v1",
+      }),
+    });
+
+    const { rerender } = render(
+      <QAVerdictPanel jobId={103} clientName="TestClient" lang="PL" />
+    );
+
+    expect(await screen.findByText("Werdykt QA")).toBeInTheDocument();
+    expect(screen.getByText(/Uzasadnienie decyzji/i)).toBeInTheDocument();
+    expect(screen.getByText(polishReasoning)).toBeInTheDocument();
+    expect(screen.getByText("Zmień decyzję")).toBeInTheDocument();
+
+    rerender(<QAVerdictPanel jobId={103} clientName="TestClient" lang="EN" />);
+
+    expect(screen.getByText("QA Verdict")).toBeInTheDocument();
+    expect(screen.getByText(/Decision rationale/i)).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        "Video: compliant (similarity=0.9990, 0 different frames). File durations match (difference 0.00s). Audio: spectrally compliant (similarity=0.9950). Loudness: OK (|LUFS diff|=0.10 dB, limit <= 3.0 dB). Final verdict: APPROVE."
+      )
+    ).toBeInTheDocument();
+    expect(screen.getByText("Override decision")).toBeInTheDocument();
+  });
 });

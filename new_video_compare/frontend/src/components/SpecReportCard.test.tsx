@@ -134,4 +134,130 @@ describe("SpecReportCard", () => {
       screen.getByText("zmierzono: 1080x1920; wymagano: 1080x1920")
     ).toBeInTheDocument();
   });
+
+  test("translates UI labels, check names, summary, and descriptions to EN and supports instant PL/EN switch", () => {
+    const { rerender } = render(
+      <SpecReportCard
+        report={{
+          ...sampleReport,
+          source_url: "https://example.com/spec",
+          failed_items: [
+            {
+              ...sampleReport.failed_items[0],
+              description: "zmierzono: 30/1; wymagano: jedno z: 25/1, 24/1",
+            },
+            {
+              rule_id: "audio.has_track",
+              label: "Obecność ścieżki audio",
+              status: "FAIL",
+              status_label: "Niezgodny",
+              strength: "required",
+              source: "spec",
+              source_label: "Specyfikacja profilu",
+              measured: false,
+              required: true,
+              description: "zmierzono: nie; wymagano: tak",
+            },
+          ],
+          passed_items: [
+            {
+              ...sampleReport.passed_items[0],
+              description: "zmierzono: 1920x1080; wymagano: 1920x1080",
+            },
+          ],
+        }}
+        lang="PL"
+      />
+    );
+
+    expect(
+      screen.getByText("Raport specyfikacji technicznej (emisja)")
+    ).toBeInTheDocument();
+    expect(screen.getByText("Niezgodny ze specyfikacją")).toBeInTheDocument();
+
+    rerender(
+      <SpecReportCard
+        report={{
+          ...sampleReport,
+          source_url: "https://example.com/spec",
+          failed_items: [
+            {
+              ...sampleReport.failed_items[0],
+              description: "zmierzono: 30/1; wymagano: jedno z: 25/1, 24/1",
+            },
+            {
+              rule_id: "audio.has_track",
+              label: "Obecność ścieżki audio",
+              status: "FAIL",
+              status_label: "Niezgodny",
+              strength: "required",
+              source: "spec",
+              source_label: "Specyfikacja profilu",
+              measured: false,
+              required: true,
+              description: "zmierzono: nie; wymagano: tak",
+            },
+          ],
+          passed_items: [
+            {
+              ...sampleReport.passed_items[0],
+              description: "zmierzono: 1920x1080; wymagano: 1920x1080",
+            },
+          ],
+        }}
+        lang="EN"
+      />
+    );
+
+    expect(
+      screen.getByText("Technical Specification Report (Emission)")
+    ).toBeInTheDocument();
+    expect(screen.getByText("Non-compliant")).toBeInTheDocument();
+    expect(screen.getByText("Specification Source ↗")).toBeInTheDocument();
+    expect(screen.getByText("Errors: 2")).toBeInTheDocument();
+    expect(screen.getByText("To Review: 1")).toBeInTheDocument();
+    expect(screen.getByText("Passed: 1")).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        "File does not meet specification requirements: 1 error and 1 item to review detected."
+      )
+    ).toBeInTheDocument();
+    expect(screen.getByText("Failed Checks (2)")).toBeInTheDocument();
+    expect(screen.getByText("Manual Review Required (1)")).toBeInTheDocument();
+    expect(screen.getByText("Frame Rate (FPS)")).toBeInTheDocument();
+    expect(screen.getByText("Audio Track Presence")).toBeInTheDocument();
+    expect(
+      screen.getByText("measured: 30/1; required: one of: 25/1, 24/1")
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText("measured: no; required: yes")
+    ).toBeInTheDocument();
+    expect(screen.getAllByText("Profile Specification").length).toBeGreaterThan(0);
+
+    fireEvent.click(screen.getByText("Passed Checks (1)"));
+    expect(screen.getByText("Video Resolution")).toBeInTheDocument();
+    expect(
+      screen.getByText("measured: 1920x1080; required: 1920x1080")
+    ).toBeInTheDocument();
+  });
+
+  test("translates skipped report and skipReason to EN", () => {
+    render(
+      <SpecReportCard
+        report={null}
+        skipReason="Brak pasującego profilu specyfikacji dla wydawcy 'TVN (16:9)' (wymiary: 1920x1080, format: mp4)."
+        lang="EN"
+      />
+    );
+
+    expect(
+      screen.getByText("Technical Specification Report (Emission) — Skipped")
+    ).toBeInTheDocument();
+    expect(screen.getByText("SKIPPED")).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        "No matching specification profile for publisher 'TVN (16:9)' (dimensions: 1920x1080, format: mp4)."
+      )
+    ).toBeInTheDocument();
+  });
 });
