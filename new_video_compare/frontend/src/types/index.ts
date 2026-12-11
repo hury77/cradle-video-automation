@@ -141,6 +141,8 @@ export interface HumanVerdictReport {
   profile_id: string | null;
   profile_sha256: string | null;
   profile_description: string | null;
+  source_url?: string | null;
+  source_verified?: boolean;
   flags: HumanFlagItem[];
   failed_items: HumanCheckItem[];
   review_items: HumanCheckItem[];

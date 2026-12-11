@@ -69,4 +69,56 @@ describe("SpecReportCard", () => {
     fireEvent.click(screen.getByText("Zaliczone kontrole (1)"));
     expect(screen.getByText("Rozdzielczość obrazu")).toBeInTheDocument();
   });
+
+  test("strips verbose prefixes, hides unverified flag, and renders source_url link", () => {
+    const legacyReport: HumanVerdictReport = {
+      ...sampleReport,
+      source_url: "https://help.x.com/en/business-and-advertising/creative-ad-specifications",
+      flags: [
+        {
+          code: "SPEC_HASH_UNVERIFIED",
+          blocking: false,
+          label: "Niezweryfikowano źródła specyfikacji",
+          description: "Nie dostarczono kontekstu źródłowego do potwierdzenia sumy kontrolnej lub adresu URL specyfikacji.",
+        },
+      ],
+      failed_items: [
+        {
+          ...sampleReport.failed_items[0],
+          description:
+            "Wartość parametru przekracza limit lub nie spełnia wymogu specyfikacji profilu (zmierzono: -22.0; wymagano: -14.0 (±3.0)).",
+        },
+      ],
+      passed_items: [
+        {
+          ...sampleReport.passed_items[0],
+          description:
+            "Parametr spełnia wymóg specyfikacji profilu (zmierzono: 1080x1920; wymagano: 1080x1920).",
+        },
+      ],
+    };
+
+    render(<SpecReportCard report={legacyReport} />);
+
+    expect(
+      screen.queryByText("Niezweryfikowano źródła specyfikacji")
+    ).not.toBeInTheDocument();
+
+    const link = screen.getByRole("link", { name: "Źródło specyfikacji ↗" });
+    expect(link).toHaveAttribute(
+      "href",
+      "https://help.x.com/en/business-and-advertising/creative-ad-specifications"
+    );
+    expect(link).toHaveAttribute("target", "_blank");
+    expect(link).toHaveAttribute("rel", "noopener noreferrer");
+
+    expect(
+      screen.getByText("zmierzono: -22.0; wymagano: -14.0 (±3.0)")
+    ).toBeInTheDocument();
+
+    fireEvent.click(screen.getByText("Zaliczone kontrole (1)"));
+    expect(
+      screen.getByText("zmierzono: 1080x1920; wymagano: 1080x1920")
+    ).toBeInTheDocument();
+  });
 });

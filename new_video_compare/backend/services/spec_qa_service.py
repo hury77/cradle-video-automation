@@ -1709,6 +1709,25 @@ def _normalize_container_format_fact(
     return fact_set
 
 
+_VERBOSE_CHECK_PREFIXES = (
+    "Parametr spełnia wymóg specyfikacji profilu (",
+    "Wartość parametru przekracza limit lub nie spełnia wymogu specyfikacji profilu (",
+)
+
+
+def _clean_check_item_description(text: str) -> str:
+    """Strip repetitive Polish boilerplate prefix and outer parentheses from check item descriptions."""
+    cleaned = (text or "").strip()
+    for prefix in _VERBOSE_CHECK_PREFIXES:
+        if cleaned.startswith(prefix):
+            inner = cleaned[len(prefix) :]
+            if inner.endswith(")."):
+                return inner[:-2].strip()
+            if inner.endswith(")"):
+                return inner[:-1].strip()
+    return text
+
+
 def evaluate_emission_file(
     file_path: str,
     profile_id: str,
@@ -1733,6 +1752,7 @@ def evaluate_emission_file(
 
         loaded_profile = registry.get(profile_id).profile if registry.contains(profile_id) else None
         allowed_containers: List[str] = []
+        dumped_prof: Dict[str, Any] = {}
         if loaded_profile is not None and hasattr(loaded_profile, "model_dump"):
             dumped_prof = loaded_profile.model_dump(mode="json")
             allowed_containers = _extract_rule_values(
@@ -1773,6 +1793,31 @@ def evaluate_emission_file(
         )
 
         report = present_verdict(verdict, profile=loaded_profile).model_dump(mode="json")
+
+        for section in ("failed_items", "review_items", "passed_items", "info_items"):
+            items = report.get(section)
+            if isinstance(items, list):
+                for item in items:
+                    if isinstance(item, dict) and isinstance(item.get("description"), str):
+                        item["description"] = _clean_check_item_description(item["description"])
+
+        pub_meta = _load_publisher_metadata_map(profiles_dir=profiles_dir).get(profile_id) or {}
+        if not isinstance(pub_meta, dict):
+            pub_meta = {}
+        raw_source_url = (
+            (dumped_prof.get("source") or {}).get("url")
+            or pub_meta.get("source_url")
+            or ""
+        )
+        source_url = str(raw_source_url).strip()
+        report["source_url"] = source_url or None
+        report["source_verified"] = bool(source_url)
+        if source_url and isinstance(report.get("flags"), list):
+            report["flags"] = [
+                flag
+                for flag in report["flags"]
+                if not (isinstance(flag, dict) and flag.get("code") == "SPEC_HASH_UNVERIFIED")
+            ]
 
         if report.get("verdict") == VerdictStatus.ERROR.value:
             err_detail = getattr(verdict, "error_message", None)

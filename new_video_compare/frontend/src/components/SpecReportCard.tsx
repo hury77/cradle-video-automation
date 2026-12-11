@@ -50,6 +50,27 @@ const VERDICT_STYLES: Record<
   },
 };
 
+const VERBOSE_CHECK_PREFIXES = [
+  "Parametr spełnia wymóg specyfikacji profilu (",
+  "Wartość parametru przekracza limit lub nie spełnia wymogu specyfikacji profilu (",
+];
+
+export const cleanCheckItemMessage = (raw?: string | null): string => {
+  const text = (raw ?? "").trim();
+  for (const prefix of VERBOSE_CHECK_PREFIXES) {
+    if (text.startsWith(prefix)) {
+      const inner = text.slice(prefix.length);
+      if (inner.endsWith(").")) {
+        return inner.slice(0, -2).trim();
+      }
+      if (inner.endsWith(")")) {
+        return inner.slice(0, -1).trim();
+      }
+    }
+  }
+  return raw ?? "";
+};
+
 const CheckItemRow: React.FC<{ item: HumanCheckItem; tone: "fail" | "review" | "pass" | "info" }> = ({
   item,
   tone,
@@ -89,7 +110,9 @@ const CheckItemRow: React.FC<{ item: HumanCheckItem; tone: "fail" | "review" | "
             </span>
           </div>
           <p className="mt-1 text-xs text-slate-700 dark:text-slate-300 leading-relaxed">
-            {item.description}
+            {cleanCheckItemMessage(
+              item.description ?? (item as { message?: string }).message
+            )}
           </p>
         </div>
       </div>
@@ -128,6 +151,18 @@ const SpecReportCard: React.FC<SpecReportCardProps> = ({ report, skipReason }) =
   }
 
   const style = VERDICT_STYLES[report.verdict] || VERDICT_STYLES.NO_PROFILE;
+  const rawSourceUrl =
+    report.source_url ||
+    (report as { profile?: { source_url?: string | null } }).profile?.source_url ||
+    "";
+  const safeSourceUrl = /^https?:\/\//i.test(rawSourceUrl.trim())
+    ? rawSourceUrl.trim()
+    : null;
+  const visibleFlags = (report.flags || []).filter(
+    (flag) =>
+      flag.code !== "SPEC_HASH_UNVERIFIED" &&
+      flag.label !== "Niezweryfikowano źródła specyfikacji"
+  );
 
   return (
     <div
@@ -145,6 +180,16 @@ const SpecReportCard: React.FC<SpecReportCardProps> = ({ report, skipReason }) =
             >
               {report.status_label}
             </span>
+            {safeSourceUrl && (
+              <a
+                href={safeSourceUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center px-2 py-0.5 rounded-md text-[11px] font-semibold text-indigo-600 dark:text-indigo-400 hover:text-indigo-700 dark:hover:text-indigo-300 hover:underline bg-indigo-50/70 dark:bg-indigo-950/40 border border-indigo-200/80 dark:border-indigo-800/60 transition-colors"
+              >
+                Źródło specyfikacji ↗
+              </a>
+            )}
           </div>
           {report.profile_id && (
             <p className="mt-1 text-xs text-slate-600 dark:text-slate-300">
@@ -170,9 +215,9 @@ const SpecReportCard: React.FC<SpecReportCardProps> = ({ report, skipReason }) =
         {report.summary}
       </p>
 
-      {report.flags.length > 0 && (
+      {visibleFlags.length > 0 && (
         <div className="mt-4 space-y-2">
-          {report.flags.map((flag) => (
+          {visibleFlags.map((flag) => (
             <div
               key={flag.code}
               className={`rounded-xl border px-3.5 py-2.5 text-xs ${

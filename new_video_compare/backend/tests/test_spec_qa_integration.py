@@ -1394,5 +1394,74 @@ def test_compare_audio_loudness_measures_original_files_directly():
     assert res["comparison"]["lufs_difference"] == 0.1
 
 
+def test_evaluate_emission_file_concise_descriptions_and_source_url_for_x_vertical(tmp_path, monkeypatch):
+    from engine.schema import Domain, FactSet
+
+    fake_video = tmp_path / "x_vertical_emis.mp4"
+    fake_video.write_bytes(b"fake-mp4")
+
+    fake_facts = FactSet(
+        schema_version="1.0",
+        domain=Domain.VIDEO,
+        file_extension=".mp4",
+        file_size_bytes=1024,
+        facts={
+            "container.format": "mp4",
+            "video.codec": "h264",
+            "video.resolution": "1080x1920",
+            "video.fps": "30/1",
+            "video.duration_s": 15.0,
+            "audio.codec": "aac",
+            "audio.loudness.integrated": -22.0,  # exceeds/fails or differs from -14.0 (±3.0)
+            "audio.true_peak_db": -1.5,
+        },
+        raw_probe={},
+        extraction_errors=[],
+    )
+
+    class _FakeExtractor:
+        domain = Domain.VIDEO
+
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def extract(self, file_path: str):
+            return fake_facts
+
+    monkeypatch.setattr("domains.video.extractor.VideoExtractor", _FakeExtractor)
+
+    report = spec_qa_service.evaluate_emission_file(
+        str(fake_video),
+        "x.vertical.9x16",
+        expected_duration_s=15.0,
+    )
+
+    assert report["profile_id"] == "x.vertical.9x16"
+    assert (
+        report["source_url"]
+        == "https://help.x.com/en/business-and-advertising/creative-ad-specifications"
+    )
+    assert report["source_verified"] is True
+
+    flag_codes = {flag.get("code") for flag in report.get("flags", [])}
+    assert "SPEC_HASH_UNVERIFIED" not in flag_codes
+
+    all_items = (
+        report.get("passed_items", [])
+        + report.get("failed_items", [])
+        + report.get("review_items", [])
+    )
+    assert len(all_items) > 0
+    for item in all_items:
+        desc = item.get("description", "")
+        assert not desc.startswith("Parametr spełnia wymóg specyfikacji profilu")
+        assert not desc.startswith(
+            "Wartość parametru przekracza limit lub nie spełnia wymogu specyfikacji profilu"
+        )
+
+    assert any("zmierzono:" in item.get("description", "") for item in all_items)
+
+
+
 
 
