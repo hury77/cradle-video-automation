@@ -1143,3 +1143,74 @@ profiles:
         y_pct: 80.0
         w_pct: 100.0
         h_pct: 20.0
+
+  # Spain — XR (Extreme Reach Spain: Broadcast TV & OLV)
+  - profile_id: "es.xr.hd.1080p25"
+    base_profile_id: "broadcast.hd.1080p25"
+    description: "XR (Extreme Reach) Spain Broadcast TV 1080i25 / 1080p25 (EBU R128 -23.0 ± 0.5 LUFS, -1.0 dBTP, 1920x1080, 25 fps)"
+    publisher_title: "XR"
+    publisher_aliases:
+      - "XR Spain"
+      - "Extreme Reach"
+      - "Extreme Reach Spain"
+      - "Adstream"
+      - "Adstream Spain"
+      - "Peach"
+      - "Peach Spain"
+    logo: "xr.png"
+    source_url: "https://helpcenter.xr.global/hc/en-us/articles/27965821811604-Spain-Broadcast-Specifications-and-Requirements#h_01HSX54N7Y9N9T9DJEHP4YZK37"
+    review_by: "2027-06-11"
+    container_formats:
+      - "mxf"
+      - "mov"
+      - "mp4"
+    video_codecs:
+      - "h264"
+      - "prores"
+      - "mpeg2video"
+    resolutions:
+      - "1920x1080"
+    fps:
+      - "25/1"
+    loudness_target: -23.0
+    loudness_tol: 0.5
+    true_peak_max: -1.0
+    safe_zones:
+      - name: "action_safe"
+        top_pct: 3.5
+        bottom_pct: 3.5
+        left_pct: 3.5
+        right_pct: 3.5
+      - name: "title_safe"
+        top_pct: 10.0
+        bottom_pct: 10.0
+        left_pct: 10.0
+        right_pct: 10.0
+
+  - profile_id: "es.xr.olv.16x9"
+    base_profile_id: "digital.olv.16x9"
+    description: "XR (Extreme Reach) Spain OLV / BVOD 16:9 (1920x1080, 25 fps, H.264, EBU R128 -23.0 ± 1.0 LUFS, -1.0 dBTP)"
+    publisher_title: "XR"
+    publisher_format_name: "OLV"
+    publisher_aliases:
+      - "XR Spain"
+      - "Extreme Reach"
+      - "Extreme Reach Spain"
+      - "Adstream"
+      - "Adstream Spain"
+      - "Peach"
+      - "Peach Spain"
+    logo: "xr.png"
+    review_by: "2027-06-11"
+    container_formats:
+      - "mp4"
+      - "mov"
+    video_codecs:
+      - "h264"
+    resolutions:
+      - "1920x1080"
+    fps:
+      - "25/1"
+    loudness_target: -23.0
+    loudness_tol: 1.0
+    true_peak_max: -1.0

@@ -903,7 +903,7 @@ def test_import_emea_catalog_dry_run(tmp_path, monkeypatch):
         dry_run=True,
         profiles_dir=tmp_path,
     )
-    assert len(results) == 37
+    assert len(results) == 39
     assert all(r["status"] == "valid (dry-run)" for r in results)
     # Dry-run must not write custom YAML files or logos to disk
     assert list(tmp_path.glob("*.yaml")) == []
@@ -929,7 +929,7 @@ def test_emea_wave2_tv_alias_matching(tmp_path, monkeypatch):
         overwrite=True,
         profiles_dir=tmp_path,
     )
-    assert len(results) == 37
+    assert len(results) == 39
 
     pid_tvn, _ = spec_qa_service.infer_spec_params(
         "SPOT_TVN_emis.mxf",
@@ -968,7 +968,7 @@ def test_emea_wave3_it_pt_alias_matching(tmp_path, monkeypatch):
         overwrite=True,
         profiles_dir=tmp_path,
     )
-    assert len(results) == 37
+    assert len(results) == 39
 
     pid_it, _ = spec_qa_service.infer_spec_params(
         "SPOT_IT_emis.mxf",
@@ -1007,7 +1007,7 @@ def test_emea_dpg_media_alias_matching(tmp_path, monkeypatch):
         overwrite=True,
         profiles_dir=tmp_path,
     )
-    assert len(results) == 37
+    assert len(results) == 39
 
     pid_olv, _ = spec_qa_service.infer_spec_params(
         "SPOT_DPG_OLV_emis.mp4",
@@ -1046,7 +1046,7 @@ def test_emea_x_twitter_aspect_ratio_matching(tmp_path, monkeypatch):
         overwrite=True,
         profiles_dir=tmp_path,
     )
-    assert len(results) == 37
+    assert len(results) == 39
 
     # 16:9 Landscape via "X" and "Twitter"
     pid_x_16x9, _ = spec_qa_service.infer_spec_params(
@@ -1110,6 +1110,46 @@ def test_emea_x_twitter_aspect_ratio_matching(tmp_path, monkeypatch):
         cradle_meta={"publisher_title": "Twitter", "dimensions": "15s_1080x1920"},
     )
     assert pid_tw_9x16 == "x.vertical.9x16"
+
+
+def test_emea_xr_spain_alias_matching(tmp_path, monkeypatch):
+    import shutil
+    from scripts.import_emea_profiles import DEFAULT_CATALOG_PATH, import_catalog
+
+    src_profiles = Path(spec_qa_service.settings.spec_profiles_dir)
+    if (src_profiles / "video").is_dir():
+        shutil.copytree(src_profiles / "video", tmp_path / "video")
+    monkeypatch.setattr(spec_qa_service.settings, "spec_profiles_dir", tmp_path)
+    spec_qa_service.reload_registry(profiles_dir=tmp_path)
+
+    results = import_catalog(
+        catalog_path=DEFAULT_CATALOG_PATH,
+        dry_run=False,
+        overwrite=True,
+        profiles_dir=tmp_path,
+    )
+    assert len(results) == 39
+
+    for alias in ("XR", "XR Spain", "Extreme Reach"):
+        pid_tv, _ = spec_qa_service.infer_spec_params(
+            "SPOT_XR_ES_emis.mxf",
+            1920,
+            1080,
+            "MXF",
+            "h264",
+            cradle_meta={"publisher_title": alias},
+        )
+        assert pid_tv == "es.xr.hd.1080p25"
+
+    pid_olv, _ = spec_qa_service.infer_spec_params(
+        "SPOT_XR_ES_OLV_emis.mp4",
+        1920,
+        1080,
+        "MP4",
+        "h264",
+        cradle_meta={"publisher_title": "XR", "publisher_format_name": "OLV"},
+    )
+    assert pid_olv == "es.xr.olv.16x9"
 
 
 def test_audio_service_measure_loudness_uses_ebur128_and_handles_no_audio():
