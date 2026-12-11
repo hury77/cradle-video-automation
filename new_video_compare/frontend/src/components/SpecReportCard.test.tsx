@@ -68,6 +68,19 @@ describe("SpecReportCard", () => {
 
     fireEvent.click(screen.getByText("Zaliczone kontrole (1)"));
     expect(screen.getByText("Rozdzielczość obrazu")).toBeInTheDocument();
+
+    expect(screen.getByTestId("spec-failed-list")).toHaveClass(
+      "grid",
+      "grid-cols-1",
+      "md:grid-cols-2",
+      "gap-2"
+    );
+    expect(screen.getByTestId("spec-review-list")).toHaveClass(
+      "grid",
+      "grid-cols-1",
+      "md:grid-cols-2",
+      "gap-2"
+    );
   });
 
   test("strips verbose prefixes, hides unverified flag, and renders source_url link", () => {

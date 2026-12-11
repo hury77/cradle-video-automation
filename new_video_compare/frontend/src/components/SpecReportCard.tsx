@@ -238,7 +238,7 @@ const SpecReportCard: React.FC<SpecReportCardProps> = ({ report, skipReason }) =
           <h4 className="text-xs font-black uppercase tracking-wider text-rose-700 dark:text-rose-300 mb-2.5">
             Niezgodności ({report.failed_items.length})
           </h4>
-          <div className="space-y-2">
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-2" data-testid="spec-failed-list">
             {report.failed_items.map((item) => (
               <CheckItemRow key={item.rule_id} item={item} tone="fail" />
             ))}
@@ -251,7 +251,7 @@ const SpecReportCard: React.FC<SpecReportCardProps> = ({ report, skipReason }) =
           <h4 className="text-xs font-black uppercase tracking-wider text-amber-700 dark:text-amber-300 mb-2.5">
             Wymagają ręcznej weryfikacji ({report.review_items.length})
           </h4>
-          <div className="space-y-2">
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-2" data-testid="spec-review-list">
             {report.review_items.map((item) => (
               <CheckItemRow key={item.rule_id} item={item} tone="review" />
             ))}
