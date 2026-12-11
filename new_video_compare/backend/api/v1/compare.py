@@ -168,8 +168,11 @@ async def create_comparison_job(
         if raw_profile.lower() == "none":
             proc_config.pop("spec_profile_id", None)
             proc_config["spec_auto_detected"] = False
+            proc_config["spec_qa_skip_reason"] = (
+                "Walidacja specyfikacji została pominięta (wybrano profil: none)."
+            )
         else:
-            from services.spec_qa_service import infer_spec_params
+            from services.spec_qa_service import explain_spec_skip_reason, infer_spec_params
 
             inferred_profile, inferred_duration = infer_spec_params(
                 emission_file.original_name or emission_file.filename,
@@ -183,9 +186,22 @@ async def create_comparison_job(
                 if inferred_profile:
                     proc_config["spec_profile_id"] = inferred_profile
                     proc_config["spec_auto_detected"] = True
+                    proc_config.pop("spec_qa_skip_reason", None)
+                else:
+                    proc_config.pop("spec_profile_id", None)
+                    proc_config["spec_auto_detected"] = False
+                    proc_config["spec_qa_skip_reason"] = explain_spec_skip_reason(
+                        emission_file.original_name or emission_file.filename,
+                        emission_file.width,
+                        emission_file.height,
+                        emission_file.file_format,
+                        emission_file.codec,
+                        cradle_meta=cradle_meta,
+                    )
             else:
                 proc_config["spec_profile_id"] = raw_profile
                 proc_config["spec_auto_detected"] = False
+                proc_config.pop("spec_qa_skip_reason", None)
 
             if job_data.expected_duration_s is not None and job_data.expected_duration_s > 0:
                 proc_config["expected_duration_s"] = float(job_data.expected_duration_s)
@@ -680,6 +696,11 @@ async def get_comparison_results(
             if comparison_result and isinstance(comparison_result.report_data, dict)
             else None
         ),
+        "spec_qa_skip_reason": (
+            (job.processing_config or {}).get("spec_qa_skip_reason")
+            if isinstance(job.processing_config, dict)
+            else None
+        ),
     }
     
     # Add overall result if exists
@@ -780,7 +801,7 @@ async def reanalyze_job(
             .first()
         )
         if emission_file is not None:
-            from services.spec_qa_service import infer_spec_params
+            from services.spec_qa_service import explain_spec_skip_reason, infer_spec_params
 
             cradle_meta = proc_config.get("cradle_spec_metadata")
             if not isinstance(cradle_meta, dict):
@@ -796,8 +817,18 @@ async def reanalyze_job(
             if inferred_profile:
                 proc_config["spec_profile_id"] = inferred_profile
                 proc_config["spec_auto_detected"] = True
+                proc_config.pop("spec_qa_skip_reason", None)
                 if inferred_duration is not None and not proc_config.get("expected_duration_s"):
                     proc_config["expected_duration_s"] = inferred_duration
+            elif not proc_config.get("spec_profile_id"):
+                proc_config["spec_qa_skip_reason"] = explain_spec_skip_reason(
+                    emission_file.original_name or emission_file.filename,
+                    emission_file.width,
+                    emission_file.height,
+                    emission_file.file_format,
+                    emission_file.codec,
+                    cradle_meta=cradle_meta,
+                )
 
     # Create new job with same files but new sensitivity/type
     new_job = ComparisonJobModel(

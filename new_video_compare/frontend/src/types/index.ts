@@ -29,6 +29,7 @@ export interface ComparisonJob {
   completed_at?: string;
   results?: any;
   spec_qa_report?: HumanVerdictReport | null;
+  spec_qa_skip_reason?: string | null;
   publisher?: string | null;
   publisher_format?: string | null;
   metrics?: {

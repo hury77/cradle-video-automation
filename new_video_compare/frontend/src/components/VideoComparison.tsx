@@ -176,6 +176,7 @@ interface ApiResults {
     description: string | null;
   }>;
   spec_qa_report?: HumanVerdictReport | null;
+  spec_qa_skip_reason?: string | null;
 }
 
 const VideoComparison: React.FC<VideoComparisonProps> = ({ job, onJobReanalyzed, onBackToDashboard, lang = "PL", theme = "dark" }) => {
@@ -1930,8 +1931,11 @@ const VideoComparison: React.FC<VideoComparisonProps> = ({ job, onJobReanalyzed,
       </div>
 
       {/* ======================== SPEC QA REPORT CARD ======================== */}
-      {results?.spec_qa_report && (
-        <SpecReportCard report={results.spec_qa_report} />
+      {(results?.spec_qa_report || job.status === "completed") && (
+        <SpecReportCard
+          report={results?.spec_qa_report || null}
+          skipReason={results?.spec_qa_skip_reason || null}
+        />
       )}
 
       {/* ======================== QA VERDICT PANEL ======================== */}

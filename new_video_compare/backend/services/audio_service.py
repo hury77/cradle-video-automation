@@ -417,14 +417,20 @@ def _parse_ebur128_summary(stderr_text: str) -> Optional[Dict[str, Optional[floa
     }
 
 
-def measure_loudness(audio_path: str) -> Dict[str, Any]:
+def measure_loudness(
+    audio_path: str,
+    start_time: Optional[float] = None,
+    duration: Optional[float] = None,
+) -> Dict[str, Any]:
     """
-    Measure loudness of audio file according to ITU-R BS.1770-4 / EBU R128
-    using ffmpeg's ebur128=peak=true filter so Audio Comparison matches
-    spec-qa-engine exactly.
+    Measure loudness of audio/video file according to ITU-R BS.1770-4 / EBU R128
+    using ffmpeg's ebur128=peak=true filter directly on the original audio stream
+    so Audio Comparison matches spec-qa-engine exactly.
 
     Args:
         audio_path: Path to audio or video file
+        start_time: Optional start offset in seconds
+        duration: Optional duration in seconds
 
     Returns:
         Dict with loudness metrics:
@@ -434,12 +440,12 @@ def measure_loudness(audio_path: str) -> Dict[str, Any]:
     """
     logger.info(f"📊 Measuring loudness (EBU R128): {Path(audio_path).name}")
 
-    duration: Optional[float] = None
+    file_duration: Optional[float] = None
     sample_rate: Optional[int] = None
     try:
         sf = get_soundfile()
         info = sf.info(audio_path)
-        duration = round(float(info.duration), 2)
+        file_duration = round(float(info.duration), 2)
         sample_rate = int(info.samplerate)
     except Exception:
         pass
@@ -450,6 +456,12 @@ def measure_loudness(audio_path: str) -> Dict[str, Any]:
         "-nostdin",
         "-hide_banner",
         "-nostats",
+    ]
+    if start_time is not None:
+        cmd.extend(["-ss", str(start_time)])
+    if duration is not None:
+        cmd.extend(["-t", str(duration)])
+    cmd.extend([
         "-i",
         str(audio_path),
         "-vn",
@@ -464,7 +476,7 @@ def measure_loudness(audio_path: str) -> Dict[str, Any]:
         "-f",
         "null",
         "-",
-    ]
+    ])
 
     proc = subprocess.run(
         cmd,
@@ -481,7 +493,7 @@ def measure_loudness(audio_path: str) -> Dict[str, Any]:
             return {
                 "integrated_lufs": None,
                 "true_peak_db": None,
-                "duration_seconds": duration,
+                "duration_seconds": file_duration,
                 "sample_rate": sample_rate,
             }
         raise RuntimeError(f"ffmpeg ebur128 loudness analysis failed (rc={proc.returncode}): {stderr_text[-300:]}")
@@ -497,7 +509,7 @@ def measure_loudness(audio_path: str) -> Dict[str, Any]:
     result: Dict[str, Any] = {
         "integrated_lufs": round(float(integrated_lufs), 2) if integrated_lufs is not None else None,
         "true_peak_db": round(float(true_peak_db), 2) if true_peak_db is not None else None,
-        "duration_seconds": duration,
+        "duration_seconds": file_duration,
         "sample_rate": sample_rate,
     }
     if lra_lu is not None:
@@ -536,31 +548,13 @@ def compare_loudness(
     temp_files = []
     
     try:
-        # Check if input is video or audio
-        acceptance_ext = Path(acceptance_path).suffix.lower()
-        emission_ext = Path(emission_path).suffix.lower()
-        
-        video_extensions = {'.mp4', '.mov', '.avi', '.mkv', '.webm', '.mxf', '.prores'}
-        
-        # Extract audio from acceptance if video
-        if acceptance_ext in video_extensions:
-            acceptance_audio = tempfile.mktemp(suffix='_acceptance.wav')
-            temp_files.append(acceptance_audio)
-            extract_audio_from_video(acceptance_path, acceptance_audio, start_time=start_time_acc, duration=duration)
-        else:
-            acceptance_audio = acceptance_path
-        
-        # Extract audio from emission if video
-        if emission_ext in video_extensions:
-            emission_audio = tempfile.mktemp(suffix='_emission.wav')
-            temp_files.append(emission_audio)
-            extract_audio_from_video(emission_path, emission_audio, start_time=start_time_emi, duration=duration)
-        else:
-            emission_audio = emission_path
-        
-        # Measure loudness for both
-        acceptance_loudness = measure_loudness(acceptance_audio)
-        emission_loudness = measure_loudness(emission_audio)
+        # Measure loudness directly on the original audio/video stream (no dynaudnorm/amix)
+        acceptance_loudness = measure_loudness(
+            acceptance_path, start_time=start_time_acc, duration=duration
+        )
+        emission_loudness = measure_loudness(
+            emission_path, start_time=start_time_emi, duration=duration
+        )
         
         # Calculate differences safely (handle None values)
         acc_lufs = acceptance_loudness.get("integrated_lufs")

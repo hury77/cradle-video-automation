@@ -10,7 +10,8 @@ import {
 import { HumanCheckItem, HumanVerdictReport } from "../types";
 
 interface SpecReportCardProps {
-  report: HumanVerdictReport;
+  report?: HumanVerdictReport | null;
+  skipReason?: string | null;
 }
 
 const VERDICT_STYLES: Record<
@@ -96,8 +97,36 @@ const CheckItemRow: React.FC<{ item: HumanCheckItem; tone: "fail" | "review" | "
   );
 };
 
-const SpecReportCard: React.FC<SpecReportCardProps> = ({ report }) => {
+const SpecReportCard: React.FC<SpecReportCardProps> = ({ report, skipReason }) => {
   const [showPassed, setShowPassed] = useState(false);
+
+  if (!report) {
+    return (
+      <div
+        className="mt-6 mx-auto max-w-7xl rounded-2xl shadow-lg border p-6 transition-colors border-amber-200 dark:border-amber-900/50 bg-amber-50/40 dark:bg-amber-950/15"
+        data-testid="spec-report-card-skipped"
+      >
+        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 pb-3 border-b border-amber-200/70 dark:border-amber-900/40">
+          <div className="flex flex-wrap items-center gap-2.5">
+            <h3 className="text-base font-black text-slate-900 dark:text-white tracking-tight">
+              Raport specyfikacji technicznej (emisja) — Pominięto
+            </h3>
+            <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-bold border bg-amber-100 text-amber-800 dark:bg-amber-950/70 dark:text-amber-300 border-amber-300 dark:border-amber-800">
+              POMINIĘTO
+            </span>
+          </div>
+        </div>
+        <div className="mt-3 flex items-start gap-2.5 text-sm text-slate-700 dark:text-slate-300">
+          <ExclamationTriangleIcon className="w-5 h-5 mt-0.5 flex-shrink-0 text-amber-600 dark:text-amber-400" />
+          <p>
+            {skipReason ||
+              "Nie dopasowano automatycznie profilu specyfikacji technicznej dla tego pliku emisji."}
+          </p>
+        </div>
+      </div>
+    );
+  }
+
   const style = VERDICT_STYLES[report.verdict] || VERDICT_STYLES.NO_PROFILE;
 
   return (

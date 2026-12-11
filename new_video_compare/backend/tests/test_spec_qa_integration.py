@@ -1189,5 +1189,210 @@ def test_audio_service_measure_loudness_uses_ebur128_and_handles_no_audio():
     assert silent_res["true_peak_db"] is None
 
 
+def test_emea_x_twitter_608x1080_aspect_tolerance(tmp_path, monkeypatch):
+    import shutil
+    from scripts.import_emea_profiles import DEFAULT_CATALOG_PATH, import_catalog
+
+    src_profiles = Path(spec_qa_service.settings.spec_profiles_dir)
+    if (src_profiles / "video").is_dir():
+        shutil.copytree(src_profiles / "video", tmp_path / "video")
+    monkeypatch.setattr(spec_qa_service.settings, "spec_profiles_dir", tmp_path)
+    spec_qa_service.reload_registry(profiles_dir=tmp_path)
+
+    import_catalog(
+        catalog_path=DEFAULT_CATALOG_PATH,
+        dry_run=False,
+        overwrite=True,
+        profiles_dir=tmp_path,
+    )
+
+    pid, _ = spec_qa_service.infer_spec_params(
+        "SPOT_X_608x1080_emis.mp4",
+        608,
+        1080,
+        "MP4",
+        "h264",
+        cradle_meta={"publisher_title": "x"},
+    )
+    assert pid == "x.vertical.9x16"
+
+
+def test_evaluate_emission_file_normalizes_ffprobe_container_list(tmp_path, monkeypatch):
+    import shutil
+    from engine.schema import Domain, FactSet
+    from scripts.import_emea_profiles import DEFAULT_CATALOG_PATH, import_catalog
+
+    src_profiles = Path(spec_qa_service.settings.spec_profiles_dir)
+    if (src_profiles / "video").is_dir():
+        shutil.copytree(src_profiles / "video", tmp_path / "video")
+    monkeypatch.setattr(spec_qa_service.settings, "spec_profiles_dir", tmp_path)
+    spec_qa_service.reload_registry(profiles_dir=tmp_path)
+
+    import_catalog(
+        catalog_path=DEFAULT_CATALOG_PATH,
+        dry_run=False,
+        overwrite=True,
+        profiles_dir=tmp_path,
+    )
+
+    fake_video = tmp_path / "dpg_olv_emis.mp4"
+    fake_video.write_bytes(b"fake-mp4")
+
+    fake_facts = FactSet(
+        schema_version="1.0",
+        domain=Domain.VIDEO,
+        file_extension=".mp4",
+        file_size_bytes=8,
+        facts={
+            "container.format": "mov,mp4,m4a,3gp,3g2,mj2",
+            "video.codec": "h264",
+            "video.resolution": "1920x1080",
+            "video.fps": "25/1",
+            "video.duration_s": 15.0,
+            "audio.codec": "aac",
+            "audio.sample_rate": 48000,
+            "audio.loudness.integrated": -23.0,
+            "audio.true_peak_db": -1.5,
+        },
+        raw_probe={},
+        extraction_errors=[],
+    )
+
+    class _FakeExtractor:
+        domain = Domain.VIDEO
+
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def extract(self, file_path: str):
+            return fake_facts
+
+    monkeypatch.setattr("domains.video.extractor.VideoExtractor", _FakeExtractor)
+
+    report = spec_qa_service.evaluate_emission_file(
+        str(fake_video),
+        "benelux.dpgmedia.olv.16x9",
+        expected_duration_s=15.0,
+        profiles_dir=tmp_path,
+    )
+    failed_ids = {item["rule_id"] for item in report.get("failed_items", [])}
+    passed_ids = {item["rule_id"] for item in report.get("passed_items", [])}
+    assert "container.format" not in failed_ids
+    assert "container.format" in passed_ids
+
+
+def test_spec_qa_skip_reason_saved_and_exposed_in_results(tmp_path, monkeypatch):
+    from fastapi.testclient import TestClient
+    from sqlalchemy.orm import sessionmaker
+    from main import app
+    from models.database import Base, get_db
+    from models.models import File, FileFormat, FileType
+    from models.schemas.jobs import ComparisonJobCreate
+
+    test_db_engine = create_engine(
+        f"sqlite:///{tmp_path / 'skip_reason.db'}",
+        connect_args={"check_same_thread": False},
+    )
+    Base.metadata.create_all(bind=test_db_engine)
+    TestSession = sessionmaker(bind=test_db_engine)
+
+    acc_file = tmp_path / "acc_skip.mp4"
+    emi_file = tmp_path / "emi_skip.bin"
+    acc_file.write_bytes(b"acc")
+    emi_file.write_bytes(b"emi")
+
+    with TestSession() as db:
+        acc = File(
+            filename="acc_skip.mp4",
+            original_name="acc_skip.mp4",
+            file_path=str(acc_file),
+            file_type=FileType.ACCEPTANCE,
+            file_format=FileFormat.MP4,
+            file_size=100,
+            width=1920,
+            height=1080,
+        )
+        emi = File(
+            filename="emi_skip.bin",
+            original_name="emi_skip.bin",
+            file_path=str(emi_file),
+            file_type=FileType.EMISSION,
+            file_format=FileFormat.UNKNOWN if hasattr(FileFormat, "UNKNOWN") else FileFormat.MP4,
+            file_size=100,
+            width=500,
+            height=300,
+        )
+        db.add_all([acc, emi])
+        db.commit()
+        acc_id, emi_id = acc.id, emi.id
+
+    def _override_get_db():
+        with TestSession() as session:
+            yield session
+
+    app.dependency_overrides[get_db] = _override_get_db
+    monkeypatch.setattr(
+        "services.spec_qa_service.infer_spec_params",
+        lambda *args, **kwargs: (None, None),
+    )
+
+    try:
+        from fastapi import BackgroundTasks
+        from api.v1.compare import create_comparison_job, get_comparison_results
+        import asyncio
+
+        with TestSession() as db:
+            job_resp = asyncio.run(
+                create_comparison_job(
+                    ComparisonJobCreate(
+                        job_name="Skip Reason Job",
+                        acceptance_file_id=acc_id,
+                        emission_file_id=emi_id,
+                        processing_config={
+                            "cradle_spec_metadata": {"publisher_title": "UnknownPub"}
+                        },
+                    ),
+                    background_tasks=BackgroundTasks(),
+                    db=db,
+                )
+            )
+            assert "spec_qa_skip_reason" in (job_resp.processing_config or {})
+            assert "UnknownPub" in job_resp.processing_config["spec_qa_skip_reason"]
+
+            from models.models import ComparisonJob, JobStatus
+            db_job = db.query(ComparisonJob).filter(ComparisonJob.id == job_resp.id).first()
+            db_job.status = JobStatus.COMPLETED
+            db.commit()
+
+            results_resp = asyncio.run(get_comparison_results(job_resp.id, db=db))
+            assert results_resp["spec_qa_report"] is None
+            assert "UnknownPub" in (results_resp.get("spec_qa_skip_reason") or "")
+    finally:
+        app.dependency_overrides.clear()
+
+
+def test_compare_audio_loudness_measures_original_files_directly():
+    from services import audio_service
+
+    with (
+        patch("services.audio_service.extract_audio_from_video") as mock_extract,
+        patch(
+            "services.audio_service.measure_loudness",
+            side_effect=[
+                {"integrated_lufs": -23.1, "true_peak_db": -1.2},
+                {"integrated_lufs": -23.0, "true_peak_db": -1.1},
+            ],
+        ) as mock_measure,
+    ):
+        res = audio_service.compare_loudness("acc.mp4", "emi.mp4")
+
+    mock_extract.assert_not_called()
+    assert mock_measure.call_count == 2
+    assert mock_measure.call_args_list[0][0][0] == "acc.mp4"
+    assert mock_measure.call_args_list[1][0][0] == "emi.mp4"
+    assert res["has_loudness_differences"] is False
+    assert res["comparison"]["lufs_difference"] == 0.1
+
+
 
 

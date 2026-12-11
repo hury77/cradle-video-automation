@@ -223,13 +223,19 @@ def _norm_meta_values(val: Any) -> List[str]:
     return []
 
 
-def _aspect_matches(aspect_str: str, width: int, height: int) -> bool:
-    """Check whether width x height matches an aspect ratio string like '16:9' or '9:16'."""
+def _aspect_matches(aspect_str: str, width: int, height: int, rel_tol: float = 0.02) -> bool:
+    """Check whether width x height matches an aspect ratio string like '16:9' or '9:16' within relative tolerance."""
+    if width <= 0 or height <= 0:
+        return False
     m = re.match(r"^\s*(\d+)\s*[:x×/]\s*(\d+)\s*$", aspect_str)
     if not m:
         return False
     aw, ah = int(m.group(1)), int(m.group(2))
-    return aw > 0 and ah > 0 and width * ah == height * aw
+    if aw <= 0 or ah <= 0:
+        return False
+    actual_ratio = width / height
+    target_ratio = aw / ah
+    return abs(actual_ratio - target_ratio) / target_ratio <= rel_tol
 
 
 def _extract_profile_aspect_and_res(
@@ -566,6 +572,66 @@ def infer_spec_params(
         return "social.portrait.4x5", expected_duration_s
 
     return None, expected_duration_s
+
+
+def explain_spec_skip_reason(
+    original_name: str,
+    width: Optional[int],
+    height: Optional[int],
+    file_format: Optional[str],
+    codec: Optional[str],
+    cradle_meta: Optional[Dict[str, Any]] = None,
+) -> str:
+    """
+    Build a concise human-readable diagnostic reason when infer_spec_params returns None.
+    """
+    meta = cradle_meta if isinstance(cradle_meta, dict) else {}
+    pub_title = str(meta.get("publisher_title") or "").strip()
+    pub_format = str(meta.get("publisher_format_name") or "").strip()
+    cradle_dims_raw = meta.get("dimensions")
+    ffprobe_has_dims = isinstance(width, int) and isinstance(height, int) and width > 0 and height > 0
+    cradle_w, cradle_h = _extract_res_from_cradle_dimensions(cradle_dims_raw)
+
+    if ffprobe_has_dims and cradle_w and cradle_h:
+        if width * cradle_h != height * cradle_w:
+            pub_part = f" dla wydawcy '{pub_title}'" if pub_title else ""
+            return (
+                f"Konflikt proporcji{pub_part}: wymiary pliku ({width}x{height}) "
+                f"nie zgadzają się z metadanymi Cradle ({cradle_w}x{cradle_h})."
+            )
+        eff_w, eff_h = width, height
+    elif ffprobe_has_dims:
+        eff_w, eff_h = width, height
+    elif cradle_w and cradle_h:
+        eff_w, eff_h = cradle_w, cradle_h
+    else:
+        eff_w, eff_h = None, None
+
+    dims_str = f"{eff_w}x{eff_h}" if eff_w and eff_h else "brak wymiarów"
+    fmt_norm = (file_format.value if hasattr(file_format, "value") else str(file_format or "")).strip().lower()
+    ext = Path(original_name or "").suffix.lstrip(".").lower()
+    fmt_str = fmt_norm or ext or "nieznany format"
+
+    registry = _load_registry()
+    _, is_ambiguous = _match_dedicated_publisher_profile(registry, meta, eff_w, eff_h)
+    if is_ambiguous:
+        pub_label = f"{pub_title} ({pub_format})" if pub_format else (pub_title or "nieznany")
+        return (
+            f"Niejednoznaczne dopasowanie profilu dla wydawcy '{pub_label}' "
+            f"(wymiary: {dims_str}, format: {fmt_str}) — pominięto (fail-closed)."
+        )
+
+    if pub_title:
+        pub_label = f"{pub_title} ({pub_format})" if pub_format else pub_title
+        return (
+            f"Brak pasującego profilu specyfikacji dla wydawcy '{pub_label}' "
+            f"(wymiary: {dims_str}, format: {fmt_str})."
+        )
+
+    return (
+        f"Nie dopasowano automatycznie profilu specyfikacji "
+        f"(wydawca: brak, wymiary: {dims_str}, format: {fmt_str})."
+    )
 
 
 def _validate_profile_id(raw_profile_id: Any) -> str:
@@ -1600,6 +1666,49 @@ def _build_error_report(profile_id: Optional[str], reason: Optional[str] = None)
     return report
 
 
+def _normalize_container_format_fact(
+    fact_set: Any,
+    file_path: str,
+    allowed_containers: Optional[List[str]] = None,
+) -> Any:
+    """
+    Normalize comma-separated ffprobe container format names (e.g. 'mov,mp4,m4a,3gp,3g2,mj2')
+    to a single canonical container token matching the file extension or profile's allowed list.
+    """
+    facts = getattr(fact_set, "facts", None)
+    if not isinstance(facts, dict):
+        return fact_set
+
+    raw_fmt = facts.get("container.format")
+    if not isinstance(raw_fmt, str) or "," not in raw_fmt:
+        return fact_set
+
+    tokens = [tok.strip().lower() for tok in raw_fmt.split(",") if tok.strip()]
+    if not tokens:
+        return fact_set
+
+    ext_tok = Path(file_path).suffix.lstrip(".").lower()
+    allowed_norm = {c.strip().lower() for c in (allowed_containers or []) if isinstance(c, str) and c.strip()}
+
+    chosen: Optional[str] = None
+    if ext_tok and ext_tok in tokens:
+        chosen = ext_tok
+    elif allowed_norm:
+        for tok in tokens:
+            if tok in allowed_norm:
+                chosen = tok
+                break
+    if chosen is None:
+        chosen = tokens[0]
+
+    updated_facts = dict(facts)
+    updated_facts["container.format"] = chosen
+    if hasattr(fact_set, "model_copy"):
+        return fact_set.model_copy(update={"facts": updated_facts})
+    fact_set.facts = updated_facts
+    return fact_set
+
+
 def evaluate_emission_file(
     file_path: str,
     profile_id: str,
@@ -1622,6 +1731,14 @@ def evaluate_emission_file(
             logger.error(f"❌ Spec QA ERROR for profile '{profile_id}': ProfileRegistry unavailable.")
             return _build_error_report(profile_id, reason="Katalog profili specyfikacji jest niedostępny.")
 
+        loaded_profile = registry.get(profile_id).profile if registry.contains(profile_id) else None
+        allowed_containers: List[str] = []
+        if loaded_profile is not None and hasattr(loaded_profile, "model_dump"):
+            dumped_prof = loaded_profile.model_dump(mode="json")
+            allowed_containers = _extract_rule_values(
+                (dumped_prof.get("rules") or {}).get("container.format")
+            )
+
         order_context: Optional[OrderContext] = None
         if expected_duration_s is not None and not isinstance(expected_duration_s, bool):
             dur_val = float(expected_duration_s)
@@ -1637,6 +1754,15 @@ def evaluate_emission_file(
                 ffmpeg_bin=ffmpeg_bin,
             )
         )
+        orig_extract = extractor.extract
+
+        def _extract_normalized(target_path: str) -> Any:
+            fact_set = orig_extract(target_path)
+            return _normalize_container_format_fact(
+                fact_set, target_path, allowed_containers=allowed_containers
+            )
+
+        extractor.extract = _extract_normalized  # type: ignore[method-assign]
         engine = QAEngine(registry, {Domain.VIDEO: extractor})
 
         verdict = engine.evaluate_file(
@@ -1646,7 +1772,6 @@ def evaluate_emission_file(
             order_context=order_context,
         )
 
-        loaded_profile = registry.get(profile_id).profile if registry.contains(profile_id) else None
         report = present_verdict(verdict, profile=loaded_profile).model_dump(mode="json")
 
         if report.get("verdict") == VerdictStatus.ERROR.value:
