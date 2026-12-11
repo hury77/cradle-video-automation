@@ -6,10 +6,12 @@ import {
   SafeZoneMarginSpec,
   SafeZoneSpec,
 } from "../types";
+import { Language } from "../utils/translations";
 
 interface SpecProfilesBrowserModalProps {
   isOpen: boolean;
   profiles: ProfileOption[];
+  lang?: Language;
   onClose: () => void;
   onClone: (profileId: string) => void;
   onEdit: (profileId: string) => void;
@@ -60,6 +62,7 @@ function parseAspectRatioDims(aspectRatio?: string, resolutions?: string[]): { w
 const SpecProfilesBrowserModal: React.FC<SpecProfilesBrowserModalProps> = ({
   isOpen,
   profiles,
+  lang = "PL",
   onClose,
   onClone,
   onEdit,
@@ -120,6 +123,12 @@ const SpecProfilesBrowserModal: React.FC<SpecProfilesBrowserModalProps> = ({
       );
     });
   }, [profiles, search, publisherFilter, aspectFilter]);
+
+  const publishersCount = publisherOptions.length;
+  const totalProfilesCount = profiles.length;
+  const filteredProfilesCount = filteredProfiles.length;
+  const publishersLabel = lang === "EN" ? "Publishers" : "Wydawcy";
+  const profilesLabel = lang === "EN" ? "Profiles" : "Profile";
 
   useEffect(() => {
     if (!isOpen) return;
@@ -205,7 +214,7 @@ const SpecProfilesBrowserModal: React.FC<SpecProfilesBrowserModalProps> = ({
     >
       <div className="w-full max-w-6xl h-[86vh] flex flex-col rounded-2xl border border-slate-200 dark:border-white/10 bg-white dark:bg-[#161824] shadow-2xl overflow-hidden">
         {/* Top bar */}
-        <div className="flex items-center justify-between px-6 py-4 border-b border-slate-200 dark:border-white/10 shrink-0">
+        <div className="flex items-center justify-between gap-4 px-6 py-4 border-b border-slate-200 dark:border-white/10 shrink-0">
           <div>
             <h2
               id="spec-browser-title"
@@ -217,14 +226,31 @@ const SpecProfilesBrowserModal: React.FC<SpecProfilesBrowserModalProps> = ({
               Przeglądaj profile bazowe i własne, sprawdzaj Safe Zones oraz pobieraj karty PDF (A4)
             </p>
           </div>
-          <button
-            type="button"
-            onClick={onClose}
-            className="rounded-lg px-2.5 py-1 text-sm text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-white"
-            aria-label="Zamknij"
-          >
-            ✕
-          </button>
+          <div className="flex items-center gap-2 shrink-0">
+            <span
+              data-testid="spec-browser-publishers-count"
+              className="inline-flex items-center rounded-full border border-slate-200 dark:border-white/10 bg-slate-100 dark:bg-white/5 px-2.5 py-1 text-xs font-medium text-slate-700 dark:text-slate-200 tabular-nums"
+            >
+              {publishersLabel}: {publishersCount}
+            </span>
+            <span
+              data-testid="spec-browser-profiles-count"
+              className="inline-flex items-center rounded-full border border-indigo-200 dark:border-indigo-500/30 bg-indigo-50 dark:bg-indigo-500/15 px-2.5 py-1 text-xs font-medium text-indigo-700 dark:text-indigo-300 tabular-nums"
+            >
+              {profilesLabel}:{" "}
+              {filteredProfilesCount !== totalProfilesCount
+                ? `${filteredProfilesCount} / ${totalProfilesCount}`
+                : totalProfilesCount}
+            </span>
+            <button
+              type="button"
+              onClick={onClose}
+              className="rounded-lg px-2.5 py-1 text-sm text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-white"
+              aria-label={lang === "EN" ? "Close" : "Zamknij"}
+            >
+              ✕
+            </button>
+          </div>
         </div>
 
         {/* Two-column body */}

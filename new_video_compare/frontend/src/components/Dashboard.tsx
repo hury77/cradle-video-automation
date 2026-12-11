@@ -815,6 +815,7 @@ const Dashboard: React.FC<DashboardProps> = ({ onSelectJob, viewMode, lang = "PL
       <SpecProfilesBrowserModal
         isOpen={specBrowserOpen}
         profiles={specProfiles}
+        lang={lang}
         onClose={() => setSpecBrowserOpen(false)}
         onClone={(profileId) => {
           setSpecBrowserOpen(false);
