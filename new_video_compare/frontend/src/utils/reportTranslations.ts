@@ -113,9 +113,9 @@ export function translateSpecCheckDescription(
     .replace(/\bzmierzono:/gi, "measured:")
     .replace(/\bwymagano:/gi, "required:")
     .replace(/\bjedno z:/gi, "one of:")
-    .replace(/\btak\b/gi, "yes")
-    .replace(/\bnie\b/gi, "no")
-    .replace(/\bbrak\b/gi, "none");
+    .replace(/(^|:\s*)tak(?=\s*(?:[;,)]|$))/gi, "$1yes")
+    .replace(/(^|:\s*)nie(?=\s*(?:[;,)]|$))/gi, "$1no")
+    .replace(/(^|:\s*)brak(?=\s*(?:[;,)]|$))/gi, "$1none");
 }
 
 export function translateSpecSummary(

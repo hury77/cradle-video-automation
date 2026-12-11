@@ -1462,6 +1462,95 @@ def test_evaluate_emission_file_concise_descriptions_and_source_url_for_x_vertic
     assert any("zmierzono:" in item.get("description", "") for item in all_items)
 
 
+def test_container_format_passes_for_base_and_emea_profiles_and_cleans_production_order_prefix(tmp_path, monkeypatch):
+    from engine.schema import Domain, FactSet
+
+    fake_video = tmp_path / "spot_16x9.mp4"
+    fake_video.write_bytes(b"fake-mp4")
+
+    raw_ffprobe_container = "mov,mp4,m4a,3gp,3g2,mj2"
+
+    def _make_fake_extractor(duration_s: float):
+        fake_facts = FactSet(
+            schema_version="1.0",
+            domain=Domain.VIDEO,
+            file_extension=".mp4",
+            file_size_bytes=2048,
+            facts={
+                "container.format": raw_ffprobe_container,
+                "video.codec": "h264",
+                "video.pix_fmt": "yuv420p",
+                "video.resolution": "1920x1080",
+                "video.aspect_ratio": "16:9",
+                "video.fps": "25/1",
+                "video.duration_s": duration_s,
+                "audio.present": True,
+                "audio.codec": "aac",
+                "audio.sample_rate_hz": 48000,
+                "audio.channels": 2,
+                "audio.loudness.integrated": -14.0,
+                "audio.true_peak_db": -1.5,
+            },
+            raw_probe={},
+            extraction_errors=[],
+        )
+
+        class _FakeExtractor:
+            domain = Domain.VIDEO
+
+            def __init__(self, *args, **kwargs):
+                pass
+
+            def extract(self, file_path: str):
+                return fake_facts
+
+        return _FakeExtractor
+
+    # 1. Base profile (digital.olv.16x9) expects raw ffprobe string in allowed_containers
+    monkeypatch.setattr("domains.video.extractor.VideoExtractor", _make_fake_extractor(49.2))
+    base_report = spec_qa_service.evaluate_emission_file(
+        str(fake_video),
+        "digital.olv.16x9",
+        expected_duration_s=49.0,
+    )
+    assert base_report["profile_id"] == "digital.olv.16x9"
+    base_passed_ids = {item["rule_id"] for item in base_report.get("passed_items", [])}
+    assert "container.format" in base_passed_ids
+
+    # Production Order failure prefix should be stripped from video.duration_s
+    base_failed_by_id = {item["rule_id"]: item for item in base_report.get("failed_items", [])}
+    assert "video.duration_s" in base_failed_by_id
+    dur_desc = base_failed_by_id["video.duration_s"]["description"]
+    assert not dur_desc.startswith("Wartość parametru nie spełnia wymogu ze zlecenia produkcyjnego")
+    assert "49.2" in dur_desc
+
+    # 2. EMEA profile (benelux.dpgmedia.olv.16x9) expects normalized token ("mp4" / "mov")
+    monkeypatch.setattr("domains.video.extractor.VideoExtractor", _make_fake_extractor(49.0))
+    emea_report = spec_qa_service.evaluate_emission_file(
+        str(fake_video),
+        "benelux.dpgmedia.olv.16x9",
+        expected_duration_s=49.0,
+    )
+    assert emea_report["profile_id"] == "benelux.dpgmedia.olv.16x9"
+    emea_passed_ids = {item["rule_id"] for item in emea_report.get("passed_items", [])}
+    assert "container.format" in emea_passed_ids
+
+    # 3. Direct prefix cleaning check for Production Order messages
+    assert (
+        spec_qa_service._clean_check_item_description(
+            "Wartość parametru nie spełnia wymogu ze zlecenia produkcyjnego (measured: 49.2; required: target=49.0, tol_frames=1)."
+        )
+        == "measured: 49.2; required: target=49.0, tol_frames=1"
+    )
+    assert (
+        spec_qa_service._clean_check_item_description(
+            "Parametr spełnia wymóg ze zlecenia produkcyjnego (measured: 49.0; required: target=49.0, tol_frames=1)."
+        )
+        == "measured: 49.0; required: target=49.0, tol_frames=1"
+    )
+
+
+
 
 
 

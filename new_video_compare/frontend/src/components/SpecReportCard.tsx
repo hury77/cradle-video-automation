@@ -64,6 +64,8 @@ const VERDICT_STYLES: Record<
 const VERBOSE_CHECK_PREFIXES = [
   "Parametr spełnia wymóg specyfikacji profilu (",
   "Wartość parametru przekracza limit lub nie spełnia wymogu specyfikacji profilu (",
+  "Parametr spełnia wymóg ze zlecenia produkcyjnego (",
+  "Wartość parametru nie spełnia wymogu ze zlecenia produkcyjnego (",
 ];
 
 export const cleanCheckItemMessage = (raw?: string | null): string => {

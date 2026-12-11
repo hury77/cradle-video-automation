@@ -1719,6 +1719,10 @@ def _normalize_container_format_fact(
     ext_tok = Path(file_path).suffix.lstrip(".").lower()
     allowed_norm = {c.strip().lower() for c in (allowed_containers or []) if isinstance(c, str) and c.strip()}
 
+    # Base profiles (e.g. digital.olv.16x9) expect the raw ffprobe string directly
+    if raw_fmt.strip().lower() in allowed_norm:
+        return fact_set
+
     chosen: Optional[str] = None
     if ext_tok and ext_tok in tokens:
         chosen = ext_tok
@@ -1741,6 +1745,8 @@ def _normalize_container_format_fact(
 _VERBOSE_CHECK_PREFIXES = (
     "Parametr spełnia wymóg specyfikacji profilu (",
     "Wartość parametru przekracza limit lub nie spełnia wymogu specyfikacji profilu (",
+    "Parametr spełnia wymóg ze zlecenia produkcyjnego (",
+    "Wartość parametru nie spełnia wymogu ze zlecenia produkcyjnego (",
 )
 
 

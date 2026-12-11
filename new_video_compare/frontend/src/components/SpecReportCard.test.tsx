@@ -260,4 +260,65 @@ describe("SpecReportCard", () => {
       )
     ).toBeInTheDocument();
   });
+
+  test("strips Production Order prefixes and translates standalone 'nie' to 'no' without mangling Polish sentences", () => {
+    const orderReport: HumanVerdictReport = {
+      ...sampleReport,
+      failed_items: [
+        {
+          rule_id: "video.duration_s",
+          label: "Czas trwania wideo (s)",
+          status: "FAIL",
+          status_label: "Niezgodny",
+          strength: "required",
+          source: "order",
+          source_label: "Zlecenie produkcyjne",
+          measured: 49.2,
+          required: "target=49.0, tol_frames=1",
+          description:
+            "Wartość parametru nie spełnia wymogu ze zlecenia produkcyjnego (measured: 49.2; required: target=49.0, tol_frames=1).",
+        },
+        {
+          rule_id: "audio.has_track",
+          label: "Obecność ścieżki audio",
+          status: "FAIL",
+          status_label: "Niezgodny",
+          strength: "required",
+          source: "spec",
+          source_label: "Specyfikacja profilu",
+          measured: false,
+          required: true,
+          description: "Wartość parametru nie spełnia nieznanego warunku (zmierzono: nie; wymagano: tak)",
+        },
+      ],
+      passed_items: [
+        {
+          ...sampleReport.passed_items[0],
+          rule_id: "video.duration_s_ok",
+          source: "order",
+          source_label: "Zlecenie produkcyjne",
+          description:
+            "Parametr spełnia wymóg ze zlecenia produkcyjnego (measured: 49.0; required: target=49.0, tol_frames=1).",
+        },
+      ],
+    };
+
+    render(<SpecReportCard report={orderReport} lang="EN" />);
+
+    expect(
+      screen.getByText("measured: 49.2; required: target=49.0, tol_frames=1")
+    ).toBeInTheDocument();
+
+    // Standalone "nie" -> "no" and "tak" -> "yes", while "nie spełnia" stays untouched
+    expect(
+      screen.getByText(
+        "Wartość parametru nie spełnia nieznanego warunku (measured: no; required: yes)"
+      )
+    ).toBeInTheDocument();
+
+    fireEvent.click(screen.getByText("Passed Checks (1)"));
+    expect(
+      screen.getByText("measured: 49.0; required: target=49.0, tol_frames=1")
+    ).toBeInTheDocument();
+  });
 });
