@@ -1030,5 +1030,42 @@ def test_emea_dpg_media_alias_matching(tmp_path, monkeypatch):
     assert pid_tv == "be.dpgmedia.tv.1080i25"
 
 
+def test_audio_service_measure_loudness_uses_ebur128_and_handles_no_audio():
+    from services import audio_service
+
+    fake_stderr = (
+        b"[Parsed_ebur128_0 @ 0x7f8] Summary:\n\n"
+        b"  Integrated loudness:\n"
+        b"    I:         -23.1 LUFS\n"
+        b"    Threshold: -33.5 LUFS\n\n"
+        b"  Loudness range:\n"
+        b"    LRA:         4.2 LU\n"
+        b"    Threshold: -43.5 LUFS\n"
+        b"    LRA low:   -26.0 LUFS\n"
+        b"    LRA high:  -21.8 LUFS\n\n"
+        b"  True peak:\n"
+        b"    Peak:       -1.2 dBFS\n"
+    )
+    mock_proc = MagicMock(returncode=0, stderr=fake_stderr)
+    with patch("services.audio_service.subprocess.run", return_value=mock_proc) as mock_run:
+        res = audio_service.measure_loudness("dummy.wav")
+
+    assert res["integrated_lufs"] == -23.1
+    assert res["true_peak_db"] == -1.2
+    assert res["loudness_range_lu"] == 4.2
+    called_cmd = mock_run.call_args[0][0]
+    assert "ebur128=peak=true" in " ".join(called_cmd)
+
+    no_audio_proc = MagicMock(
+        returncode=1,
+        stderr=b"Input #0, mov,mp4, from 'silent.mp4':\nStream specifier ':a:0' in filtergraph description [0:a:0]ebur128=peak=true[out] matches no streams.\n",
+    )
+    with patch("services.audio_service.subprocess.run", return_value=no_audio_proc):
+        silent_res = audio_service.measure_loudness("silent.mp4")
+
+    assert silent_res["integrated_lufs"] is None
+    assert silent_res["true_peak_db"] is None
+
+
 
 

@@ -771,6 +771,34 @@ async def reanalyze_job(
         except ValueError:
              raise HTTPException(status_code=400, detail=f"Invalid comparison type: {comparison_type}")
 
+    # Refresh spec_profile_id via infer_spec_params if not manually forced by user
+    proc_config = dict(original_job.processing_config or {})
+    if proc_config.get("spec_auto_detected") is not False:
+        emission_file = (
+            db.query(FileModel)
+            .filter(FileModel.id == original_job.emission_file_id)
+            .first()
+        )
+        if emission_file is not None:
+            from services.spec_qa_service import infer_spec_params
+
+            cradle_meta = proc_config.get("cradle_spec_metadata")
+            if not isinstance(cradle_meta, dict):
+                cradle_meta = None
+            inferred_profile, inferred_duration = infer_spec_params(
+                emission_file.original_name or emission_file.filename,
+                emission_file.width,
+                emission_file.height,
+                emission_file.file_format,
+                emission_file.codec,
+                cradle_meta=cradle_meta,
+            )
+            if inferred_profile:
+                proc_config["spec_profile_id"] = inferred_profile
+                proc_config["spec_auto_detected"] = True
+                if inferred_duration is not None and not proc_config.get("expected_duration_s"):
+                    proc_config["expected_duration_s"] = inferred_duration
+
     # Create new job with same files but new sensitivity/type
     new_job = ComparisonJobModel(
         job_name=f"{original_job.job_name} (re-analyzed: {sensitivity_level}, {new_comparison_type.value})",
@@ -779,7 +807,7 @@ async def reanalyze_job(
         emission_file_id=original_job.emission_file_id,
         comparison_type=new_comparison_type,
         sensitivity_level=new_sensitivity,
-        processing_config=original_job.processing_config,
+        processing_config=proc_config,
         cradle_id=original_job.cradle_id,
         client_name=original_job.client_name,  # BUGFIX: propagate client name to re-analyzed jobs
         created_by=original_job.created_by,

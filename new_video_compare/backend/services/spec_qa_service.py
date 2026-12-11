@@ -418,6 +418,7 @@ def _match_dedicated_publisher_profile(
                 return aspect_winners[0][0], False
 
             dim_candidates = {d for d in (cradle_dims, res_str) if d}
+            res_winners: List[str] = []
             if dim_candidates:
                 res_winners = [
                     pid
@@ -426,6 +427,29 @@ def _match_dedicated_publisher_profile(
                 ]
                 if len(res_winners) == 1:
                     return res_winners[0], False
+
+            # Prefer a single default publisher profile (without publisher_format_name)
+            # when multiple candidates tie on aspect ratio / resolution.
+            tie_pool = (
+                [item for item in aspect_winners if item[0] in res_winners]
+                if res_winners
+                else aspect_winners
+            )
+            default_candidates = [
+                pid
+                for pid, _, meta, _ in tie_pool
+                if not _norm_meta_values(meta.get("publisher_format_name"))
+            ]
+            if len(default_candidates) == 1 and len(default_candidates) < len(tie_pool):
+                return default_candidates[0], False
+
+        default_winners = [
+            pid
+            for pid, _, meta in winners
+            if not _norm_meta_values(meta.get("publisher_format_name"))
+        ]
+        if len(default_winners) == 1 and len(default_winners) < len(winners):
+            return default_winners[0], False
 
         return None, True
 

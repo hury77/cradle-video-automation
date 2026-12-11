@@ -5,6 +5,9 @@ Provides loudness measurement (LUFS), source separation, and voiceover compariso
 
 import os
 import sys
+import re
+import math
+import shutil
 import logging
 import subprocess
 import tempfile
@@ -347,87 +350,163 @@ def extract_audio_from_video(
         raise RuntimeError("FFmpeg timeout - audio extraction took too long")
 
 
+_EBUR128_HEADER_RE = re.compile(r"\[Parsed_ebur128[^\]]*\]\s*Summary:")
+_EBUR128_FLOAT_TOKEN = r"([+-]?(?:\d+(?:\.\d+)?|\.\d+|inf|infinity|nan))"
+_EBUR128_INTEGRATED_RE = re.compile(
+    r"(?:^|\s)I:\s*" + _EBUR128_FLOAT_TOKEN + r"\s*LUFS\b",
+    re.IGNORECASE,
+)
+_EBUR128_LRA_RE = re.compile(
+    r"(?:^|\s)LRA:\s*" + _EBUR128_FLOAT_TOKEN + r"\s*LU\b",
+    re.IGNORECASE,
+)
+_EBUR128_TRUE_PEAK_RE = re.compile(
+    r"(?:^|\s)Peak:\s*" + _EBUR128_FLOAT_TOKEN + r"\s*dB(?:FS|TP)?\b",
+    re.IGNORECASE,
+)
+
+
+def _parse_optional_finite_metric(raw_value: str) -> Optional[float]:
+    try:
+        val = float(raw_value)
+    except (TypeError, ValueError):
+        return None
+    return val if math.isfinite(val) else None
+
+
+def _is_no_audio_stream_stderr(stderr_text: str) -> bool:
+    has_opened_input = "Input #0" in stderr_text
+    has_no_stream_match = (
+        "matches no streams" in stderr_text
+        or "Stream specifier ':a:0' in filtergraph description" in stderr_text
+        or "does not contain any stream" in stderr_text
+        or "Output file does not contain any stream" in stderr_text
+    )
+    return has_opened_input and has_no_stream_match
+
+
+def _parse_ebur128_summary(stderr_text: str) -> Optional[Dict[str, Optional[float]]]:
+    header_matches = list(_EBUR128_HEADER_RE.finditer(stderr_text))
+    if not header_matches:
+        return None
+    summary_block = stderr_text[header_matches[-1].start() :]
+
+    i_match = _EBUR128_INTEGRATED_RE.search(summary_block)
+    lra_match = _EBUR128_LRA_RE.search(summary_block)
+    peak_match = _EBUR128_TRUE_PEAK_RE.search(summary_block)
+
+    if i_match is None:
+        return None
+    if "Loudness range" in summary_block and lra_match is None:
+        return None
+    if "True peak" in summary_block and peak_match is None:
+        return None
+
+    return {
+        "integrated_lufs": _parse_optional_finite_metric(i_match.group(1)),
+        "loudness_range_lu": (
+            _parse_optional_finite_metric(lra_match.group(1))
+            if lra_match is not None
+            else None
+        ),
+        "true_peak_db": (
+            _parse_optional_finite_metric(peak_match.group(1))
+            if peak_match is not None
+            else None
+        ),
+    }
+
+
 def measure_loudness(audio_path: str) -> Dict[str, Any]:
     """
-    Measure loudness of audio file according to ITU-R BS.1770-4
-    
+    Measure loudness of audio file according to ITU-R BS.1770-4 / EBU R128
+    using ffmpeg's ebur128=peak=true filter so Audio Comparison matches
+    spec-qa-engine exactly.
+
     Args:
-        audio_path: Path to audio file (WAV preferred)
-    
+        audio_path: Path to audio or video file
+
     Returns:
         Dict with loudness metrics:
-        - integrated_lufs: Overall loudness
-        - true_peak_db: Maximum sample value
-        - loudness_range: Dynamic range (LRA)
+        - integrated_lufs: Overall integrated loudness (LUFS) or None on silence/no audio
+        - true_peak_db: True Peak (dBTP/dBFS) or None on silence/no audio
+        - loudness_range_lu: Dynamic range (LRA) when available
     """
-    sf = get_soundfile()
-    pyln = get_pyloudnorm()
-    
-    logger.info(f"📊 Measuring loudness: {Path(audio_path).name}")
-    
-    # Load audio
-    data, rate = sf.read(audio_path)
-    
-    # Convert to mono if needed for some measurements
-    if len(data.shape) > 1:
-        data_mono = np.mean(data, axis=1)
-    else:
-        data_mono = data
-    
-    # Create loudness meter (ITU-R BS.1770-4)
-    meter = pyln.Meter(rate)
-    
-    # Integrated loudness (overall)
-    integrated_lufs = meter.integrated_loudness(data)
-    
-    # True peak (maximum sample value in dB)
-    if len(data.shape) > 1:
-        true_peak = np.max(np.abs(data))
-    else:
-        true_peak = np.max(np.abs(data_mono))
-    true_peak_db = 20 * np.log10(true_peak + 1e-10)  # Convert to dB
-    
-    # Loudness Range (LRA) - requires longer audio
-    # For short clips, we approximate with integrated loudness difference
-    duration = len(data_mono) / rate
-    
-    result = {
-        "integrated_lufs": None if (np.isinf(integrated_lufs) or np.isnan(integrated_lufs)) else round(float(integrated_lufs), 2),
-        "true_peak_db": round(float(true_peak_db), 2),
-        "duration_seconds": round(duration, 2),
-        "sample_rate": rate,
-    }
-    
-    # Try to compute short-term loudness for LRA
+    logger.info(f"📊 Measuring loudness (EBU R128): {Path(audio_path).name}")
+
+    duration: Optional[float] = None
+    sample_rate: Optional[int] = None
     try:
-        # Window-based loudness for LRA approximation
-        window_size = int(rate * 0.4)  # 400ms windows
-        hop_size = int(rate * 0.1)  # 100ms hop
-        
-        short_term_loudness = []
-        for i in range(0, len(data_mono) - window_size, hop_size):
-            window = data_mono[i:i + window_size]
-            try:
-                window_data = np.column_stack([window, window]) if len(data.shape) > 1 else window.reshape(-1, 1)
-                window_data = np.column_stack([window, window])  # Make stereo
-                st_lufs = meter.integrated_loudness(window_data)
-                if not np.isinf(st_lufs) and not np.isnan(st_lufs):
-                    short_term_loudness.append(st_lufs)
-            except:
-                pass
-        
-        if short_term_loudness:
-            # LRA is roughly the difference between 95th and 10th percentile
-            sorted_lufs = sorted(short_term_loudness)
-            idx_low = int(len(sorted_lufs) * 0.1)
-            idx_high = int(len(sorted_lufs) * 0.95)
-            lra = sorted_lufs[idx_high] - sorted_lufs[idx_low]
-            result["loudness_range_lu"] = round(float(lra), 2)
-    except Exception as e:
-        logger.warning(f"Could not compute LRA: {e}")
-    
-    logger.info(f"✅ Loudness: {integrated_lufs:.1f} LUFS, Peak: {true_peak_db:.1f} dB")
-    
+        sf = get_soundfile()
+        info = sf.info(audio_path)
+        duration = round(float(info.duration), 2)
+        sample_rate = int(info.samplerate)
+    except Exception:
+        pass
+
+    ffmpeg_bin = shutil.which("ffmpeg") or "ffmpeg"
+    cmd = [
+        ffmpeg_bin,
+        "-nostdin",
+        "-hide_banner",
+        "-nostats",
+        "-i",
+        str(audio_path),
+        "-vn",
+        "-sn",
+        "-dn",
+        "-filter_complex",
+        "[0:a:0]ebur128=peak=true[out]",
+        "-map",
+        "[out]",
+        "-map_metadata",
+        "-1",
+        "-f",
+        "null",
+        "-",
+    ]
+
+    proc = subprocess.run(
+        cmd,
+        shell=False,
+        timeout=60,
+        capture_output=True,
+        check=False,
+    )
+    stderr_text = proc.stderr.decode("utf-8", errors="replace")
+
+    if proc.returncode != 0:
+        if _is_no_audio_stream_stderr(stderr_text):
+            logger.warning(f"🔇 No audio stream found in {Path(audio_path).name}; returning silent loudness fallback")
+            return {
+                "integrated_lufs": None,
+                "true_peak_db": None,
+                "duration_seconds": duration,
+                "sample_rate": sample_rate,
+            }
+        raise RuntimeError(f"ffmpeg ebur128 loudness analysis failed (rc={proc.returncode}): {stderr_text[-300:]}")
+
+    parsed = _parse_ebur128_summary(stderr_text)
+    if parsed is None:
+        raise RuntimeError("ebur128 summary block missing from ffmpeg output")
+
+    integrated_lufs = parsed["integrated_lufs"]
+    true_peak_db = parsed["true_peak_db"]
+    lra_lu = parsed["loudness_range_lu"]
+
+    result: Dict[str, Any] = {
+        "integrated_lufs": round(float(integrated_lufs), 2) if integrated_lufs is not None else None,
+        "true_peak_db": round(float(true_peak_db), 2) if true_peak_db is not None else None,
+        "duration_seconds": duration,
+        "sample_rate": sample_rate,
+    }
+    if lra_lu is not None:
+        result["loudness_range_lu"] = round(float(lra_lu), 2)
+
+    lufs_str = f"{result['integrated_lufs']:.1f} LUFS" if result["integrated_lufs"] is not None else "N/A (silent)"
+    peak_str = f"{result['true_peak_db']:.1f} dBTP" if result["true_peak_db"] is not None else "N/A"
+    logger.info(f"✅ Loudness: {lufs_str}, Peak: {peak_str}")
+
     return result
 
 
