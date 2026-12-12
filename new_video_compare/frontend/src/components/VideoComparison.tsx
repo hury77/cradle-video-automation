@@ -1,5 +1,5 @@
 // frontend/src/components/VideoComparison.tsx
-import React, { useState, useEffect, useRef, useMemo } from "react";
+import React, { useState, useEffect, useRef, useMemo, useCallback } from "react";
 import WaveSurfer from 'wavesurfer.js';
 import { ComparisonJob, HumanVerdictReport } from "../types";
 import {
@@ -18,6 +18,12 @@ import DifferenceInspector from "./DifferenceInspector";
 import QAVerdictPanel from "./QAVerdictPanel";
 import SpecReportCard from "./SpecReportCard";
 import SafeZonesOverlay from "./SafeZonesOverlay";
+import VideoLoupeOverlay, {
+  LOUPE_ZOOM_LEVELS,
+  LoupeZoomLevel,
+  NormalizedPoint,
+  VideoLoupeHandle,
+} from "./VideoLoupeOverlay";
 
 import { translations, Language } from "../utils/translations";
 import { calculateWaveformTransforms } from "../utils/waveformAlignment";
@@ -192,6 +198,17 @@ const VideoComparison: React.FC<VideoComparisonProps> = ({ job, onJobReanalyzed,
   const [showHeatmap, setShowHeatmap] = useState(false);
   const [showSafeZones, setShowSafeZones] = useState(false);
 
+  // Single Mode & Inspection Loupe States
+  const [viewMode, setViewMode] = useState<"split" | "acceptance" | "emission">("split");
+  const [isLoupeActive, setIsLoupeActive] = useState(false);
+  const [loupeZoom, setLoupeZoom] = useState<LoupeZoomLevel>(4);
+  const [loupePosition, setLoupePosition] = useState<NormalizedPoint>({ nx: 0.5, ny: 0.5 });
+  const [isLoupePinned, setIsLoupePinned] = useState(false);
+  const [cropCopied, setCropCopied] = useState(false);
+  const [loupeError, setLoupeError] = useState<string | null>(null);
+  const loupeRef = useRef<VideoLoupeHandle | null>(null);
+  const copyFeedbackTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
   // Build video URLs from job data
   // Use http://localhost:800X in dev to bypass webpack dev proxy for large media streams, relative in prod
   const baseUrl = (() => {
@@ -271,6 +288,7 @@ const VideoComparison: React.FC<VideoComparisonProps> = ({ job, onJobReanalyzed,
 
   const acceptanceVideoRef = useRef<HTMLVideoElement>(null);
   const emissionVideoRef = useRef<HTMLVideoElement>(null);
+  const acceptanceContainerRef = useRef<HTMLDivElement>(null);
   const emissionContainerRef = useRef<HTMLDivElement>(null);
 
   // Waveform Error States
@@ -536,6 +554,8 @@ const VideoComparison: React.FC<VideoComparisonProps> = ({ job, onJobReanalyzed,
       videos.forEach((video) => video?.pause());
       setIsPlaying(false);
     } else {
+      setIsLoupeActive(false);
+      setLoupeError(null);
       let readyCount = 0;
       const activeVideos: Array<{video: HTMLVideoElement, target: number}> = [];
 
@@ -605,6 +625,120 @@ const VideoComparison: React.FC<VideoComparisonProps> = ({ job, onJobReanalyzed,
     if (emissionVideoRef.current) emissionVideoRef.current.pause();
     setIsPlaying(false);
   };
+
+  const pauseBothVideos = useCallback(() => {
+    acceptanceVideoRef.current?.pause();
+    emissionVideoRef.current?.pause();
+    setIsPlaying(false);
+  }, []);
+
+  const handleViewModeChange = useCallback(
+    (nextMode: "split" | "acceptance" | "emission") => {
+      setViewMode(nextMode);
+      setLoupeError(null);
+      if (nextMode === "split") {
+        setIsLoupeActive(false);
+      }
+    },
+    []
+  );
+
+  const toggleLoupe = useCallback(() => {
+    setLoupeError(null);
+    setIsLoupeActive((prev) => {
+      const next = !prev;
+      if (next) {
+        pauseBothVideos();
+      }
+      return next;
+    });
+  }, [pauseBothVideos]);
+
+  const handleCaptureCrop = useCallback(async () => {
+    if (!isLoupeActive) return;
+    setLoupeError(null);
+    await loupeRef.current?.captureZoomedScreenshot();
+  }, [isLoupeActive]);
+
+  const handleCopyCrop = useCallback(async () => {
+    if (!isLoupeActive) return;
+    setLoupeError(null);
+    const result = await loupeRef.current?.copyZoomedToClipboard();
+    if (result?.ok) {
+      setCropCopied(true);
+      if (copyFeedbackTimerRef.current) {
+        clearTimeout(copyFeedbackTimerRef.current);
+      }
+      copyFeedbackTimerRef.current = setTimeout(() => {
+        setCropCopied(false);
+      }, 2000);
+    }
+  }, [isLoupeActive]);
+
+  useEffect(() => {
+    return () => {
+      if (copyFeedbackTimerRef.current) {
+        clearTimeout(copyFeedbackTimerRef.current);
+      }
+    };
+  }, []);
+
+  // Keyboard shortcuts for Single Mode, Loupe & Zoomed Crop Export
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (showInspector) return;
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+
+      const target = (e.target as HTMLElement | null) || (document.activeElement as HTMLElement | null);
+      if (target) {
+        const tag = target.tagName;
+        if (
+          tag === "INPUT" ||
+          tag === "TEXTAREA" ||
+          tag === "SELECT" ||
+          target.isContentEditable
+        ) {
+          return;
+        }
+      }
+
+      if (e.key === "1") {
+        e.preventDefault();
+        handleViewModeChange("acceptance");
+      } else if (e.key === "2") {
+        e.preventDefault();
+        handleViewModeChange("emission");
+      } else if (e.key === "0") {
+        e.preventDefault();
+        handleViewModeChange("split");
+      } else if ((e.key === "l" || e.key === "L") && viewMode !== "split") {
+        e.preventDefault();
+        toggleLoupe();
+      } else if ((e.key === "s" || e.key === "S") && viewMode !== "split" && isLoupeActive) {
+        e.preventDefault();
+        void handleCaptureCrop();
+      } else if (e.key === "Escape") {
+        if (isLoupeActive) {
+          e.preventDefault();
+          setIsLoupeActive(false);
+          setLoupeError(null);
+        } else if (viewMode !== "split") {
+          e.preventDefault();
+          handleViewModeChange("split");
+        }
+      }
+    };
+
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [
+    showInspector,
+    viewMode,
+    isLoupeActive,
+    handleViewModeChange,
+    toggleLoupe,
+    handleCaptureCrop,
+  ]);
 
   // Sync volume
   useEffect(() => {
@@ -914,10 +1048,167 @@ const VideoComparison: React.FC<VideoComparisonProps> = ({ job, onJobReanalyzed,
             initialTimestamp={inspectorInitialTimestamp}
         />
 
-        {/* Video Players - Side by Side (Touching seamlessly without gap, Sync DualPlayer style) */}
-        <div id="video-player-section" className="grid grid-cols-1 lg:grid-cols-2 gap-0 mb-4">
+        {/* View Mode & Single Inspection Toolbar */}
+        <div
+          data-testid="player-view-toolbar"
+          className="mb-3 bg-white dark:bg-[#161824] rounded-2xl px-4 py-2.5 border border-slate-200 dark:border-white/10 shadow-sm flex flex-wrap items-center justify-between gap-2 print:hidden transition-colors"
+        >
+          <div className="flex items-center flex-wrap gap-2">
+            <span className="text-[11px] font-extrabold text-slate-500 dark:text-slate-400 uppercase tracking-wider mr-1">
+              {t.viewModeLabel}:
+            </span>
+            <div className="inline-flex rounded-xl bg-slate-100 dark:bg-[#12131c] p-1 border border-slate-200 dark:border-white/10">
+              <button
+                type="button"
+                data-testid="view-mode-split"
+                onClick={() => handleViewModeChange("split")}
+                title={t.switchToSplitView}
+                className={`px-3 py-1 rounded-lg text-xs font-black transition-all ${
+                  viewMode === "split"
+                    ? "bg-indigo-600 text-white shadow-sm"
+                    : "text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white"
+                }`}
+              >
+                {t.viewModeSplit}
+              </button>
+              <button
+                type="button"
+                data-testid="view-mode-acceptance"
+                onClick={() => handleViewModeChange("acceptance")}
+                title={t.switchToSingleAcceptance}
+                className={`px-3 py-1 rounded-lg text-xs font-black transition-all ${
+                  viewMode === "acceptance"
+                    ? "bg-indigo-600 text-white shadow-sm"
+                    : "text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white"
+                }`}
+              >
+                {t.viewModeAcceptance}
+              </button>
+              <button
+                type="button"
+                data-testid="view-mode-emission"
+                onClick={() => handleViewModeChange("emission")}
+                title={t.switchToSingleEmission}
+                className={`px-3 py-1 rounded-lg text-xs font-black transition-all ${
+                  viewMode === "emission"
+                    ? "bg-indigo-600 text-white shadow-sm"
+                    : "text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white"
+                }`}
+              >
+                {t.viewModeEmission}
+              </button>
+            </div>
+          </div>
+
+          {viewMode !== "split" ? (
+            <div className="flex items-center flex-wrap gap-2">
+              {/* Loupe Toggle */}
+              <button
+                type="button"
+                data-testid="loupe-toggle-btn"
+                onClick={toggleLoupe}
+                title={t.loupeToggleTitle}
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-black border transition-all ${
+                  isLoupeActive
+                    ? "bg-cyan-600 text-white border-cyan-500 shadow-md"
+                    : "bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-white/10 hover:bg-slate-200 dark:hover:bg-slate-700"
+                }`}
+              >
+                <span aria-hidden="true">🔍</span>
+                <span>{t.loupeButton}</span>
+              </button>
+
+              {/* Zoom Selector (2x / 3x / 4x / 6x) */}
+              {isLoupeActive && (
+                <div
+                  data-testid="loupe-zoom-selector"
+                  className="inline-flex items-center rounded-xl bg-slate-100 dark:bg-[#12131c] p-1 border border-slate-200 dark:border-white/10"
+                >
+                  {LOUPE_ZOOM_LEVELS.map((z) => (
+                    <button
+                      key={z}
+                      type="button"
+                      data-testid={`loupe-zoom-${z}x`}
+                      onClick={() => setLoupeZoom(z)}
+                      title={`${t.loupeZoomLabel}: ${z}×`}
+                      className={`px-2 py-0.5 rounded-lg text-xs font-black font-mono transition-all ${
+                        loupeZoom === z
+                          ? "bg-cyan-600 text-white shadow-xs"
+                          : "text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white"
+                      }`}
+                    >
+                      {z}×
+                    </button>
+                  ))}
+                </div>
+              )}
+
+              {/* Capture Zoomed Crop PNG */}
+              <button
+                type="button"
+                data-testid="loupe-capture-btn"
+                disabled={!isLoupeActive}
+                onClick={handleCaptureCrop}
+                title={isLoupeActive ? t.captureCropTitle : t.captureCropDisabledTitle}
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-black border transition-all ${
+                  isLoupeActive
+                    ? "bg-emerald-600 hover:bg-emerald-700 text-white border-emerald-500 shadow-sm"
+                    : "bg-slate-100 dark:bg-slate-800/60 text-slate-400 dark:text-slate-500 border-slate-200 dark:border-white/5 cursor-not-allowed"
+                }`}
+              >
+                <span aria-hidden="true">📸</span>
+                <span>{t.captureCropBtn}</span>
+              </button>
+
+              {/* Copy Zoomed Crop PNG to Clipboard */}
+              <button
+                type="button"
+                data-testid="loupe-copy-btn"
+                disabled={!isLoupeActive}
+                onClick={handleCopyCrop}
+                title={isLoupeActive ? t.copyCropTitle : t.copyCropDisabledTitle}
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-black border transition-all ${
+                  !isLoupeActive
+                    ? "bg-slate-100 dark:bg-slate-800/60 text-slate-400 dark:text-slate-500 border-slate-200 dark:border-white/5 cursor-not-allowed"
+                    : cropCopied
+                    ? "bg-amber-500 text-slate-950 border-amber-400 shadow-sm"
+                    : "bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-white/10 hover:bg-slate-200 dark:hover:bg-slate-700"
+                }`}
+              >
+                <span aria-hidden="true">{cropCopied ? "✓" : "📋"}</span>
+                <span>{cropCopied ? t.cropCopied : t.copyCropBtn}</span>
+              </button>
+
+              {loupeError && (
+                <span
+                  data-testid="loupe-error-msg"
+                  className="text-[11px] font-bold text-rose-600 dark:text-rose-400 bg-rose-50 dark:bg-rose-950/50 px-2.5 py-1 rounded-lg border border-rose-200 dark:border-rose-800/50"
+                >
+                  {loupeError}
+                </span>
+              )}
+            </div>
+          ) : (
+            <span className="hidden md:inline text-[11px] font-semibold text-slate-400 dark:text-slate-500">
+              {t.loupeShortcutsHint}
+            </span>
+          )}
+        </div>
+
+        {/* Video Players - Side by Side or Single Mode (never unmounting hidden <video>) */}
+        <div
+          id="video-player-section"
+          className={`grid grid-cols-1 ${viewMode === "split" ? "lg:grid-cols-2" : ""} gap-0 mb-4`}
+        >
           {/* Acceptance Video */}
-          <div className="bg-white dark:bg-[#161824] rounded-2xl lg:rounded-r-none shadow-xl border border-slate-200 dark:border-white/10 lg:border-r-0 overflow-hidden transition-colors">
+          <div
+            data-testid="acceptance-player-card"
+            className={`${
+              viewMode === "emission" ? "hidden " : ""
+            }bg-white dark:bg-[#161824] rounded-2xl ${
+              viewMode === "split" ? "lg:rounded-r-none lg:border-r-0" : ""
+            } shadow-xl border border-slate-200 dark:border-white/10 overflow-hidden transition-colors`}
+          >
             <div className="px-4 py-2.5 border-b border-slate-200 dark:border-white/10 bg-slate-100 dark:bg-[#12131c]">
               <div className="flex flex-col">
                 <div className="flex items-center justify-between">
@@ -927,9 +1218,26 @@ const VideoComparison: React.FC<VideoComparisonProps> = ({ job, onJobReanalyzed,
                       {t.acceptanceVideo}
                     </h3>
                   </div>
-                  <span className="text-[10px] font-bold text-slate-600 dark:text-slate-300 bg-slate-200 dark:bg-slate-800 px-2 py-0.5 rounded-md border border-slate-300 dark:border-white/10">
-                    ID: {job.acceptance_file_id}
-                  </span>
+                  <div className="flex items-center space-x-1.5">
+                    <button
+                      type="button"
+                      data-testid="card-toggle-single-acceptance"
+                      onClick={() =>
+                        handleViewModeChange(viewMode === "acceptance" ? "split" : "acceptance")
+                      }
+                      title={
+                        viewMode === "acceptance"
+                          ? t.switchToSplitView
+                          : t.switchToSingleAcceptance
+                      }
+                      className="text-[10px] font-black text-indigo-700 dark:text-cyan-300 bg-indigo-50 dark:bg-indigo-950/60 hover:bg-indigo-100 dark:hover:bg-indigo-900/60 px-2 py-0.5 rounded-md border border-indigo-200 dark:border-indigo-800/50 transition-colors print:hidden"
+                    >
+                      {viewMode === "acceptance" ? `⇄ ${t.splitViewShort}` : `⤢ ${t.singleViewShort}`}
+                    </button>
+                    <span className="text-[10px] font-bold text-slate-600 dark:text-slate-300 bg-slate-200 dark:bg-slate-800 px-2 py-0.5 rounded-md border border-slate-300 dark:border-white/10">
+                      ID: {job.acceptance_file_id}
+                    </span>
+                  </div>
                 </div>
                 <div className="flex items-center mt-1 space-x-2">
                   <p className="text-[11px] text-slate-600 dark:text-slate-300 font-semibold truncate min-w-0" title={job.acceptance_file?.original_name || job.acceptance_file?.filename || ''}>
@@ -944,7 +1252,11 @@ const VideoComparison: React.FC<VideoComparisonProps> = ({ job, onJobReanalyzed,
               </div>
             </div>
             <div className="p-2">
-              <div ref={emissionContainerRef} className="aspect-video bg-black rounded-xl overflow-hidden relative border border-slate-200 dark:border-white/5">
+              <div
+                ref={acceptanceContainerRef}
+                data-testid="acceptance-video-container"
+                className="aspect-video bg-black rounded-xl overflow-hidden relative border border-slate-200 dark:border-white/5"
+              >
                 {acceptanceLoading && (
                   <div className="absolute inset-0 flex flex-col items-center justify-center bg-slate-900/80 z-10 backdrop-blur-sm">
                     <div className="animate-spin rounded-full h-10 w-10 border-3 border-indigo-500 border-t-transparent mb-3"></div>
@@ -994,6 +1306,25 @@ const VideoComparison: React.FC<VideoComparisonProps> = ({ job, onJobReanalyzed,
                     }}
                   />
                 )}
+
+                {viewMode === "acceptance" && isLoupeActive && !isAcceptanceGif && (
+                  <VideoLoupeOverlay
+                    ref={loupeRef}
+                    videoRef={acceptanceVideoRef}
+                    containerRef={acceptanceContainerRef}
+                    zoom={loupeZoom}
+                    onZoomChange={setLoupeZoom}
+                    position={loupePosition}
+                    onPositionChange={setLoupePosition}
+                    isPinned={isLoupePinned}
+                    onPinnedChange={setIsLoupePinned}
+                    baseId={job.cradle_id || job.id}
+                    side="ACC"
+                    timestampSeconds={currentTime}
+                    lang={lang}
+                    onExportError={(msg) => setLoupeError(msg)}
+                  />
+                )}
               </div>
             </div>
             {/* Acceptance Volume Control */}
@@ -1026,7 +1357,14 @@ const VideoComparison: React.FC<VideoComparisonProps> = ({ job, onJobReanalyzed,
           </div>
 
           {/* Emission Video */}
-          <div className="bg-white dark:bg-[#161824] rounded-2xl lg:rounded-l-none shadow-xl border border-slate-200 dark:border-white/10 overflow-hidden transition-colors">
+          <div
+            data-testid="emission-player-card"
+            className={`${
+              viewMode === "acceptance" ? "hidden " : ""
+            }bg-white dark:bg-[#161824] rounded-2xl ${
+              viewMode === "split" ? "lg:rounded-l-none" : ""
+            } shadow-xl border border-slate-200 dark:border-white/10 overflow-hidden transition-colors`}
+          >
             <div className="px-4 py-2.5 border-b border-slate-200 dark:border-white/10 bg-slate-100 dark:bg-[#12131c]">
               <div className="flex flex-col">
                 <div className="flex items-center justify-between">
@@ -1036,9 +1374,26 @@ const VideoComparison: React.FC<VideoComparisonProps> = ({ job, onJobReanalyzed,
                       {t.emissionVideo}
                     </h3>
                   </div>
-                  <span className="text-[10px] font-bold text-slate-600 dark:text-slate-300 bg-slate-200 dark:bg-slate-800 px-2 py-0.5 rounded-md border border-slate-300 dark:border-white/10">
-                    ID: {job.emission_file_id}
-                  </span>
+                  <div className="flex items-center space-x-1.5">
+                    <button
+                      type="button"
+                      data-testid="card-toggle-single-emission"
+                      onClick={() =>
+                        handleViewModeChange(viewMode === "emission" ? "split" : "emission")
+                      }
+                      title={
+                        viewMode === "emission"
+                          ? t.switchToSplitView
+                          : t.switchToSingleEmission
+                      }
+                      className="text-[10px] font-black text-indigo-700 dark:text-cyan-300 bg-indigo-50 dark:bg-indigo-950/60 hover:bg-indigo-100 dark:hover:bg-indigo-900/60 px-2 py-0.5 rounded-md border border-indigo-200 dark:border-indigo-800/50 transition-colors print:hidden"
+                    >
+                      {viewMode === "emission" ? `⇄ ${t.splitViewShort}` : `⤢ ${t.singleViewShort}`}
+                    </button>
+                    <span className="text-[10px] font-bold text-slate-600 dark:text-slate-300 bg-slate-200 dark:bg-slate-800 px-2 py-0.5 rounded-md border border-slate-300 dark:border-white/10">
+                      ID: {job.emission_file_id}
+                    </span>
+                  </div>
                 </div>
                 <div className="flex items-center space-x-2 mt-1">
                     <div className="flex items-center space-x-2 flex-grow min-w-0">
@@ -1088,7 +1443,11 @@ const VideoComparison: React.FC<VideoComparisonProps> = ({ job, onJobReanalyzed,
               </div>
             </div>
             <div className="p-2">
-              <div ref={emissionContainerRef} className="aspect-video bg-black rounded-xl overflow-hidden relative border border-slate-200 dark:border-white/5">
+              <div
+                ref={emissionContainerRef}
+                data-testid="emission-video-container"
+                className="aspect-video bg-black rounded-xl overflow-hidden relative border border-slate-200 dark:border-white/5"
+              >
                 {emissionLoading && (
                   <div className="absolute inset-0 flex flex-col items-center justify-center bg-slate-900/80 z-10 backdrop-blur-sm">
                     <div className="animate-spin rounded-full h-10 w-10 border-3 border-indigo-500 border-t-transparent mb-3"></div>
@@ -1136,6 +1495,25 @@ const VideoComparison: React.FC<VideoComparisonProps> = ({ job, onJobReanalyzed,
                       setEmissionLoading(false);
                       setEmissionError(true);
                     }}
+                  />
+                )}
+
+                {viewMode === "emission" && isLoupeActive && !isEmissionGif && (
+                  <VideoLoupeOverlay
+                    ref={loupeRef}
+                    videoRef={emissionVideoRef}
+                    containerRef={emissionContainerRef}
+                    zoom={loupeZoom}
+                    onZoomChange={setLoupeZoom}
+                    position={loupePosition}
+                    onPositionChange={setLoupePosition}
+                    isPinned={isLoupePinned}
+                    onPinnedChange={setIsLoupePinned}
+                    baseId={job.cradle_id || job.id}
+                    side="EMIS"
+                    timestampSeconds={currentTime}
+                    lang={lang}
+                    onExportError={(msg) => setLoupeError(msg)}
                   />
                 )}
 
