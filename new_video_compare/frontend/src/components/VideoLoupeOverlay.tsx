@@ -12,7 +12,8 @@ import { Language, translations } from "../utils/translations";
 export type LoupeZoomLevel = 2 | 3 | 4 | 6;
 export const LOUPE_ZOOM_LEVELS: readonly LoupeZoomLevel[] = [2, 3, 4, 6];
 
-export type LoupeSide = "ACC" | "EMIS";
+export type LoupeSide = "ACC" | "ACCEPT" | "EMIS";
+export type LoupeSnapshotSide = "ACCEPT" | "EMIS";
 
 export interface NormalizedPoint {
   nx: number;
@@ -40,10 +41,25 @@ export interface SourceCropRect {
   centerY: number;
 }
 
-export interface VideoLoupeHandle {
+export interface LoupeSnapshotCapture {
+  id: string;
+  side: LoupeSnapshotSide;
+  timestamp: number;
+  frameNumber: number;
+  zoom: LoupeZoomLevel;
+  filename: string;
+  dataUrl: string;
+  blob: Blob;
+}
+
+export interface VideoLoupeOverlayHandle {
   captureZoomedScreenshot: () => Promise<string | null>;
   copyZoomedToClipboard: () => Promise<{ ok: boolean; error?: string }>;
+  captureZoomedDataUrl: () => Promise<LoupeSnapshotCapture | null>;
+  captureZoomedBlob: () => Promise<LoupeSnapshotCapture | null>;
 }
+
+export type VideoLoupeHandle = VideoLoupeOverlayHandle;
 
 export interface VideoLoupeOverlayProps {
   videoRef: React.RefObject<HTMLVideoElement | null>;
@@ -57,6 +73,8 @@ export interface VideoLoupeOverlayProps {
   baseId?: string | number;
   side?: LoupeSide;
   timestampSeconds?: number;
+  fps?: number;
+  frameNumber?: number;
   lensSize?: number;
   exportSize?: number;
   lang?: Language;
@@ -184,7 +202,26 @@ function canvasToPngBlob(canvas: HTMLCanvasElement): Promise<Blob> {
   });
 }
 
-const VideoLoupeOverlay = forwardRef<VideoLoupeHandle, VideoLoupeOverlayProps>(
+function blobToDataUrl(blob: Blob): Promise<string> {
+  return new Promise<string>((resolve, reject) => {
+    if (typeof FileReader === "undefined") {
+      resolve("data:image/png;base64,");
+      return;
+    }
+    const reader = new FileReader();
+    reader.onloadend = () => {
+      if (typeof reader.result === "string" && reader.result.startsWith("data:")) {
+        resolve(reader.result);
+      } else {
+        resolve("data:image/png;base64,");
+      }
+    };
+    reader.onerror = () => reject(reader.error || new Error("FileReader failed"));
+    reader.readAsDataURL(blob);
+  });
+}
+
+const VideoLoupeOverlay = forwardRef<VideoLoupeOverlayHandle, VideoLoupeOverlayProps>(
   (
     {
       videoRef,
@@ -198,6 +235,8 @@ const VideoLoupeOverlay = forwardRef<VideoLoupeHandle, VideoLoupeOverlayProps>(
       baseId,
       side = "EMIS",
       timestampSeconds,
+      fps = 25,
+      frameNumber,
       lensSize = 280,
       exportSize = 560,
       lang = "PL",
@@ -275,6 +314,7 @@ const VideoLoupeOverlay = forwardRef<VideoLoupeHandle, VideoLoupeOverlayProps>(
       if (videoEl) {
         videoEl.addEventListener("loadedmetadata", bump);
         videoEl.addEventListener("loadeddata", bump);
+        videoEl.addEventListener("seeking", bump);
         videoEl.addEventListener("seeked", bump);
         videoEl.addEventListener("timeupdate", bump);
       }
@@ -289,6 +329,7 @@ const VideoLoupeOverlay = forwardRef<VideoLoupeHandle, VideoLoupeOverlayProps>(
         if (videoEl) {
           videoEl.removeEventListener("loadedmetadata", bump);
           videoEl.removeEventListener("loadeddata", bump);
+          videoEl.removeEventListener("seeking", bump);
           videoEl.removeEventListener("seeked", bump);
           videoEl.removeEventListener("timeupdate", bump);
         }
@@ -296,7 +337,9 @@ const VideoLoupeOverlay = forwardRef<VideoLoupeHandle, VideoLoupeOverlayProps>(
           observer.disconnect();
         }
       };
-    }, [videoRef, containerRef]);
+    }, [videoRef, containerRef, side]);
+
+    const videoCurrentTime = videoRef.current?.currentTime ?? 0;
 
     // eslint-disable-next-line react-hooks/exhaustive-deps
     const metrics = useMemo(() => readMetrics(), [readMetrics, layoutTick, position, zoom, isPinned]);
@@ -360,7 +403,7 @@ const VideoLoupeOverlay = forwardRef<VideoLoupeHandle, VideoLoupeOverlayProps>(
       ctx.arc(crossX, crossY, 4, 0, Math.PI * 2);
       ctx.stroke();
       ctx.restore();
-    }, [videoRef, metrics, crop, lensSize, isPinned, timestampSeconds, layoutTick]);
+    }, [videoRef, metrics, crop, lensSize, isPinned, timestampSeconds, videoCurrentTime, layoutTick]);
 
     const pointFromClientCoords = useCallback(
       (clientX: number, clientY: number): NormalizedPoint | null => {
@@ -431,6 +474,7 @@ const VideoLoupeOverlay = forwardRef<VideoLoupeHandle, VideoLoupeOverlayProps>(
     const renderOffscreenExportCanvas = useCallback((): {
       canvas: HTMLCanvasElement;
       filename: string;
+      effectiveTimestamp: number;
     } => {
       const video = videoRef.current;
       const currentMetrics = readMetrics();
@@ -469,7 +513,7 @@ const VideoLoupeOverlay = forwardRef<VideoLoupeHandle, VideoLoupeOverlayProps>(
           : video.currentTime || 0;
 
       const filename = buildLoupeFilename(baseId, side, effectiveTimestamp, zoom);
-      return { canvas: offscreen, filename };
+      return { canvas: offscreen, filename, effectiveTimestamp };
     }, [
       videoRef,
       readMetrics,
@@ -562,13 +606,54 @@ const VideoLoupeOverlay = forwardRef<VideoLoupeHandle, VideoLoupeOverlayProps>(
       onExportError,
     ]);
 
+    const captureSnapshotPayload = useCallback(async (): Promise<LoupeSnapshotCapture | null> => {
+      try {
+        const { canvas, filename, effectiveTimestamp } = renderOffscreenExportCanvas();
+        const blob = await canvasToPngBlob(canvas);
+        const dataUrl = await blobToDataUrl(blob);
+
+        const safeFps = typeof fps === "number" && Number.isFinite(fps) && fps > 0 ? fps : 25;
+        const resolvedFrameNumber =
+          typeof frameNumber === "number" && Number.isFinite(frameNumber)
+            ? Math.max(0, Math.round(frameNumber))
+            : Math.max(0, Math.round(effectiveTimestamp * safeFps));
+        const normalizedSide: LoupeSnapshotSide = side === "EMIS" ? "EMIS" : "ACCEPT";
+
+        return {
+          id: `${normalizedSide}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+          side: normalizedSide,
+          timestamp: effectiveTimestamp,
+          frameNumber: resolvedFrameNumber,
+          zoom,
+          filename,
+          dataUrl,
+          blob,
+        };
+      } catch (err) {
+        const message = formatError(err, t.loupeFrameNotReady);
+        onExportError?.(message);
+        return null;
+      }
+    }, [
+      renderOffscreenExportCanvas,
+      fps,
+      frameNumber,
+      side,
+      zoom,
+      formatError,
+      t.loupeFrameNotReady,
+      onExportError,
+    ]);
+
     useImperativeHandle(
       ref,
       () => ({
         captureZoomedScreenshot,
         copyZoomedToClipboard,
+        captureZoomedDataUrl: captureSnapshotPayload,
+        captureZoomedBlob: captureSnapshotPayload,
       }),
-      [captureZoomedScreenshot, copyZoomedToClipboard]
+      [captureZoomedScreenshot, copyZoomedToClipboard, captureSnapshotPayload]
     );
 
     // Compute screen position for target reticle and non-occluding floating lens

@@ -7,6 +7,7 @@ export interface FileInfo {
   duration?: number | null;
   width?: number | null;
   height?: number | null;
+  fps?: number | string | null;
 }
 
 export interface ComparisonJob {

@@ -20,13 +20,88 @@ import SpecReportCard from "./SpecReportCard";
 import SafeZonesOverlay from "./SafeZonesOverlay";
 import VideoLoupeOverlay, {
   LOUPE_ZOOM_LEVELS,
+  LoupeSnapshotCapture,
   LoupeZoomLevel,
   NormalizedPoint,
-  VideoLoupeHandle,
+  VideoLoupeOverlayHandle,
 } from "./VideoLoupeOverlay";
 
 import { translations, Language } from "../utils/translations";
 import { calculateWaveformTransforms } from "../utils/waveformAlignment";
+
+export function parseFpsValue(raw: unknown): number | null {
+  if (typeof raw === "number") {
+    return Number.isFinite(raw) && raw > 0 && raw <= 1000 ? raw : null;
+  }
+  if (typeof raw !== "string") {
+    return null;
+  }
+  const text = raw.trim();
+  if (!text) return null;
+
+  // Prefer explicit "zmierzono: X" / "measured: X" segment if present in description
+  const measuredMatch = text.match(/(?:zmierzono|measured)\s*:\s*([0-9]+(?:\.[0-9]+)?(?:\s*\/\s*[0-9]+(?:\.[0-9]+)?)?)/i);
+  const candidate = measuredMatch ? measuredMatch[1] : text;
+
+  const fractionMatch = candidate.match(/([0-9]+(?:\.[0-9]+)?)\s*\/\s*([0-9]+(?:\.[0-9]+)?)/);
+  if (fractionMatch) {
+    const num = parseFloat(fractionMatch[1]);
+    const den = parseFloat(fractionMatch[2]);
+    if (Number.isFinite(num) && Number.isFinite(den) && num > 0 && den > 0) {
+      const val = num / den;
+      return val > 0 && val <= 1000 ? val : null;
+    }
+  }
+
+  const numberMatch = candidate.match(/([0-9]+(?:\.[0-9]+)?)/);
+  if (numberMatch) {
+    const val = parseFloat(numberMatch[1]);
+    if (Number.isFinite(val) && val > 0 && val <= 1000) {
+      return val;
+    }
+  }
+
+  return null;
+}
+
+export function extractFpsFromSpecReport(report?: HumanVerdictReport | null): number | null {
+  if (!report) return null;
+  const allItems = [
+    ...(report.passed_items || []),
+    ...(report.failed_items || []),
+    ...(report.review_items || []),
+    ...(report.info_items || []),
+  ];
+
+  const fpsItem = allItems.find((item) => {
+    const label = (item.label || "").trim();
+    const ruleId = (item.rule_id || "").trim();
+    return (
+      /Frame Rate\s*\(FPS\)|Klatkaż\s*\(FPS\)/i.test(label) ||
+      /(^|[._-])(fps|frame_rate)($|[._-])/i.test(ruleId)
+    );
+  });
+
+  if (!fpsItem) return null;
+  return parseFpsValue(fpsItem.measured) ?? parseFpsValue(fpsItem.description);
+}
+
+export function formatPreciseTimelineClock(seconds: number): string {
+  const safe = Math.max(0, Number.isFinite(seconds) ? seconds : 0);
+  const totalCentis = Math.round(safe * 100);
+  const mins = Math.floor(totalCentis / 6000);
+  const secs = Math.floor((totalCentis % 6000) / 100);
+  const centis = totalCentis % 100;
+  return `${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}.${String(centis).padStart(2, "0")}`;
+}
+
+export function formatFpsDisplay(fps: number): string {
+  if (!Number.isFinite(fps) || fps <= 0) return "25";
+  if (Math.abs(fps - Math.round(fps)) < 0.001) {
+    return String(Math.round(fps));
+  }
+  return Number(fps.toFixed(2)).toString();
+}
 
 interface VideoComparisonProps {
   job: ComparisonJob;
@@ -206,8 +281,12 @@ const VideoComparison: React.FC<VideoComparisonProps> = ({ job, onJobReanalyzed,
   const [isLoupePinned, setIsLoupePinned] = useState(false);
   const [cropCopied, setCropCopied] = useState(false);
   const [loupeError, setLoupeError] = useState<string | null>(null);
-  const loupeRef = useRef<VideoLoupeHandle | null>(null);
+  const [loupeSnapshots, setLoupeSnapshots] = useState<LoupeSnapshotCapture[]>([]);
+  const [isDownloadingAllSnapshots, setIsDownloadingAllSnapshots] = useState(false);
+  const loupeRef = useRef<VideoLoupeOverlayHandle | null>(null);
   const copyFeedbackTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const currentTimeRef = useRef<number>(0);
+  const isPlayingRef = useRef<boolean>(false);
 
   // Build video URLs from job data
   // Use http://localhost:800X in dev to bypass webpack dev proxy for large media streams, relative in prod
@@ -502,6 +581,33 @@ const VideoComparison: React.FC<VideoComparisonProps> = ({ job, onJobReanalyzed,
   const videoDiffs = differences.filter(d => d.difference_type.toLowerCase() === 'video_frame');
   const videoDifferencesFound = videoDiffs.length > 0 || videoDifferences > 0;
 
+  useEffect(() => {
+    currentTimeRef.current = currentTime;
+  }, [currentTime]);
+
+  useEffect(() => {
+    isPlayingRef.current = isPlaying;
+  }, [isPlaying]);
+
+  const specReportFps = useMemo(
+    () => extractFpsFromSpecReport(results?.spec_qa_report ?? job.spec_qa_report),
+    [results?.spec_qa_report, job.spec_qa_report]
+  );
+
+  const effectiveFps = useMemo(() => {
+    const accFileFps = parseFpsValue(job.acceptance_file?.fps);
+    const emiFileFps = parseFpsValue(job.emission_file?.fps);
+    if (viewMode === "acceptance") {
+      return accFileFps ?? specReportFps ?? emiFileFps ?? 25;
+    }
+    return specReportFps ?? emiFileFps ?? accFileFps ?? 25;
+  }, [viewMode, specReportFps, job.acceptance_file?.fps, job.emission_file?.fps]);
+
+  const currentFrameNumber = useMemo(
+    () => Math.max(0, Math.round(currentTime * effectiveFps)),
+    [currentTime, effectiveFps]
+  );
+
   // Setup video event listeners
   useEffect(() => {
     const videos = [acceptanceVideoRef.current, emissionVideoRef.current];
@@ -516,6 +622,7 @@ const VideoComparison: React.FC<VideoComparisonProps> = ({ job, onJobReanalyzed,
       if (acceptanceVideoRef.current) {
         const rawTime = acceptanceVideoRef.current.currentTime;
         const baseTime = Math.max(0, rawTime - acceptanceOffset);
+        currentTimeRef.current = baseTime;
         setCurrentTime(baseTime);
 
         // Sync Emission player only when playing to prevent fighting seekers
@@ -552,6 +659,7 @@ const VideoComparison: React.FC<VideoComparisonProps> = ({ job, onJobReanalyzed,
 
     if (isPlaying) {
       videos.forEach((video) => video?.pause());
+      isPlayingRef.current = false;
       setIsPlaying(false);
     } else {
       setIsLoupeActive(false);
@@ -588,6 +696,7 @@ const VideoComparison: React.FC<VideoComparisonProps> = ({ job, onJobReanalyzed,
             }
           }
         });
+        isPlayingRef.current = true;
         setIsPlaying(true);
       };
 
@@ -616,6 +725,7 @@ const VideoComparison: React.FC<VideoComparisonProps> = ({ job, onJobReanalyzed,
     if (emissionVideoRef.current) {
       emissionVideoRef.current.currentTime = time + emissionOffset;
     }
+    currentTimeRef.current = time;
     setCurrentTime(time);
   };
 
@@ -623,14 +733,49 @@ const VideoComparison: React.FC<VideoComparisonProps> = ({ job, onJobReanalyzed,
     handleSeek(timestamp);
     if (acceptanceVideoRef.current) acceptanceVideoRef.current.pause();
     if (emissionVideoRef.current) emissionVideoRef.current.pause();
+    isPlayingRef.current = false;
     setIsPlaying(false);
   };
 
   const pauseBothVideos = useCallback(() => {
     acceptanceVideoRef.current?.pause();
     emissionVideoRef.current?.pause();
+    isPlayingRef.current = false;
     setIsPlaying(false);
   }, []);
+
+  const stepTimelineBySeconds = useCallback(
+    (deltaSeconds: number) => {
+      if (isPlaying || isPlayingRef.current) {
+        pauseBothVideos();
+      }
+      const baseTime = currentTimeRef.current;
+      const unclamped = baseTime + deltaSeconds;
+      const clamped =
+        displayDuration > 0
+          ? Math.min(displayDuration, Math.max(0, unclamped))
+          : Math.max(0, unclamped);
+      const targetTime = Number(clamped.toFixed(6));
+
+      if (acceptanceVideoRef.current) {
+        acceptanceVideoRef.current.currentTime = targetTime + acceptanceOffset;
+      }
+      if (emissionVideoRef.current) {
+        emissionVideoRef.current.currentTime = targetTime + emissionOffset;
+      }
+      currentTimeRef.current = targetTime;
+      setCurrentTime(targetTime);
+    },
+    [isPlaying, pauseBothVideos, displayDuration, acceptanceOffset, emissionOffset]
+  );
+
+  const stepTimelineByFrames = useCallback(
+    (deltaFrames: number) => {
+      const safeFps = effectiveFps > 0 ? effectiveFps : 25;
+      stepTimelineBySeconds(deltaFrames / safeFps);
+    },
+    [effectiveFps, stepTimelineBySeconds]
+  );
 
   const handleViewModeChange = useCallback(
     (nextMode: "split" | "acceptance" | "emission") => {
@@ -675,6 +820,79 @@ const VideoComparison: React.FC<VideoComparisonProps> = ({ job, onJobReanalyzed,
     }
   }, [isLoupeActive]);
 
+  const handleAddSnapshot = useCallback(async () => {
+    if (!isLoupeActive) return;
+    setLoupeError(null);
+    const snapshot = await loupeRef.current?.captureZoomedDataUrl();
+    if (snapshot) {
+      setLoupeSnapshots((prev) => [...prev, snapshot]);
+    }
+  }, [isLoupeActive]);
+
+  const triggerSnapshotDownload = useCallback(
+    (snapshot: LoupeSnapshotCapture, customFilename?: string) => {
+      const downloadName = customFilename || snapshot.filename;
+      const href =
+        snapshot.blob &&
+        typeof URL !== "undefined" &&
+        typeof URL.createObjectURL === "function"
+          ? URL.createObjectURL(snapshot.blob)
+          : snapshot.dataUrl;
+      const isObjectUrl = href.startsWith("blob:");
+
+      const link = document.createElement("a");
+      link.href = href;
+      link.download = downloadName;
+      link.style.display = "none";
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+
+      if (isObjectUrl && typeof URL !== "undefined" && typeof URL.revokeObjectURL === "function") {
+        setTimeout(() => {
+          URL.revokeObjectURL(href);
+        }, 500);
+      }
+    },
+    []
+  );
+
+  const handleRemoveSnapshot = useCallback((id: string) => {
+    setLoupeSnapshots((prev) => prev.filter((item) => item.id !== id));
+  }, []);
+
+  const handleClearSnapshots = useCallback(() => {
+    setLoupeSnapshots([]);
+  }, []);
+
+  const handleDownloadAllSnapshots = useCallback(async () => {
+    if (loupeSnapshots.length === 0 || isDownloadingAllSnapshots) return;
+    setIsDownloadingAllSnapshots(true);
+    try {
+      const usedNames = new Map<string, number>();
+      const queue = loupeSnapshots.map((snap) => {
+        const count = usedNames.get(snap.filename) ?? 0;
+        usedNames.set(snap.filename, count + 1);
+        if (count === 0) return { snap, filename: snap.filename };
+        const dotIdx = snap.filename.lastIndexOf(".");
+        const deduplicated =
+          dotIdx > 0
+            ? `${snap.filename.slice(0, dotIdx)}_${count + 1}${snap.filename.slice(dotIdx)}`
+            : `${snap.filename}_${count + 1}`;
+        return { snap, filename: deduplicated };
+      });
+
+      for (let i = 0; i < queue.length; i++) {
+        if (i > 0) {
+          await new Promise((resolve) => setTimeout(resolve, 120));
+        }
+        triggerSnapshotDownload(queue[i].snap, queue[i].filename);
+      }
+    } finally {
+      setIsDownloadingAllSnapshots(false);
+    }
+  }, [loupeSnapshots, isDownloadingAllSnapshots, triggerSnapshotDownload]);
+
   useEffect(() => {
     return () => {
       if (copyFeedbackTimerRef.current) {
@@ -683,11 +901,11 @@ const VideoComparison: React.FC<VideoComparisonProps> = ({ job, onJobReanalyzed,
     };
   }, []);
 
-  // Keyboard shortcuts for Single Mode, Loupe & Zoomed Crop Export
+  // Keyboard shortcuts for Single Mode, Frame Stepping, Loupe & Zoomed Crop Export
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       if (showInspector) return;
-      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      if (e.ctrlKey || e.metaKey) return;
 
       const target = (e.target as HTMLElement | null) || (document.activeElement as HTMLElement | null);
       if (target) {
@@ -701,6 +919,21 @@ const VideoComparison: React.FC<VideoComparisonProps> = ({ job, onJobReanalyzed,
           return;
         }
       }
+
+      if (viewMode !== "split" && (e.key === "ArrowLeft" || e.key === "ArrowRight")) {
+        e.preventDefault();
+        const direction = e.key === "ArrowRight" ? 1 : -1;
+        if (e.altKey) {
+          stepTimelineBySeconds(direction * 1.0);
+        } else if (e.shiftKey) {
+          stepTimelineByFrames(direction * 5);
+        } else {
+          stepTimelineByFrames(direction * 1);
+        }
+        return;
+      }
+
+      if (e.altKey) return;
 
       if (e.key === "1") {
         e.preventDefault();
@@ -738,6 +971,8 @@ const VideoComparison: React.FC<VideoComparisonProps> = ({ job, onJobReanalyzed,
     handleViewModeChange,
     toggleLoupe,
     handleCaptureCrop,
+    stepTimelineByFrames,
+    stepTimelineBySeconds,
   ]);
 
   // Sync volume
@@ -1102,6 +1337,77 @@ const VideoComparison: React.FC<VideoComparisonProps> = ({ job, onJobReanalyzed,
 
           {viewMode !== "split" ? (
             <div className="flex items-center flex-wrap gap-2">
+              {/* Frame & Second Step Controls + Frame Counter */}
+              <div
+                data-testid="single-frame-step-controls"
+                className="inline-flex items-center rounded-xl bg-slate-100 dark:bg-[#12131c] p-1 border border-slate-200 dark:border-white/10 gap-0.5"
+              >
+                <button
+                  type="button"
+                  data-testid="step-back-1s"
+                  onClick={() => stepTimelineBySeconds(-1)}
+                  title={t.stepBack1sTitle}
+                  className="px-2 py-0.5 rounded-lg text-[11px] font-black font-mono text-slate-700 dark:text-slate-200 hover:bg-white dark:hover:bg-slate-800 transition-colors"
+                >
+                  -1s
+                </button>
+                <button
+                  type="button"
+                  data-testid="step-back-5f"
+                  onClick={() => stepTimelineByFrames(-5)}
+                  title={t.stepBack5fTitle}
+                  className="px-2 py-0.5 rounded-lg text-[11px] font-black font-mono text-slate-700 dark:text-slate-200 hover:bg-white dark:hover:bg-slate-800 transition-colors"
+                >
+                  -5f
+                </button>
+                <button
+                  type="button"
+                  data-testid="step-back-1f"
+                  onClick={() => stepTimelineByFrames(-1)}
+                  title={t.stepBack1fTitle}
+                  className="px-2 py-0.5 rounded-lg text-[11px] font-black font-mono text-slate-700 dark:text-slate-200 hover:bg-white dark:hover:bg-slate-800 transition-colors"
+                >
+                  -1f
+                </button>
+                <span className="mx-0.5 h-3.5 w-px bg-slate-300 dark:bg-white/15" aria-hidden="true" />
+                <button
+                  type="button"
+                  data-testid="step-forward-1f"
+                  onClick={() => stepTimelineByFrames(1)}
+                  title={t.stepForward1fTitle}
+                  className="px-2 py-0.5 rounded-lg text-[11px] font-black font-mono text-slate-700 dark:text-slate-200 hover:bg-white dark:hover:bg-slate-800 transition-colors"
+                >
+                  +1f
+                </button>
+                <button
+                  type="button"
+                  data-testid="step-forward-5f"
+                  onClick={() => stepTimelineByFrames(5)}
+                  title={t.stepForward5fTitle}
+                  className="px-2 py-0.5 rounded-lg text-[11px] font-black font-mono text-slate-700 dark:text-slate-200 hover:bg-white dark:hover:bg-slate-800 transition-colors"
+                >
+                  +5f
+                </button>
+                <button
+                  type="button"
+                  data-testid="step-forward-1s"
+                  onClick={() => stepTimelineBySeconds(1)}
+                  title={t.stepForward1sTitle}
+                  className="px-2 py-0.5 rounded-lg text-[11px] font-black font-mono text-slate-700 dark:text-slate-200 hover:bg-white dark:hover:bg-slate-800 transition-colors"
+                >
+                  +1s
+                </button>
+              </div>
+
+              {/* Current Time & Frame Readout */}
+              <span
+                data-testid="single-frame-counter"
+                title={t.frameCounterTitle}
+                className="inline-flex items-center px-2.5 py-1 rounded-xl bg-slate-100 dark:bg-[#12131c] border border-slate-200 dark:border-white/10 text-[11px] font-mono font-bold text-indigo-700 dark:text-cyan-300 tabular-nums"
+              >
+                {`${formatPreciseTimelineClock(currentTime)} • ${t.frameAbbrev} ${currentFrameNumber} @ ${formatFpsDisplay(effectiveFps)} fps`}
+              </span>
+
               {/* Loupe Toggle */}
               <button
                 type="button"
@@ -1142,6 +1448,22 @@ const VideoComparison: React.FC<VideoComparisonProps> = ({ job, onJobReanalyzed,
                   ))}
                 </div>
               )}
+
+              {/* Add Zoomed Crop to Snapshot Tray */}
+              <button
+                type="button"
+                data-testid="loupe-add-snapshot-btn"
+                disabled={!isLoupeActive}
+                onClick={handleAddSnapshot}
+                title={isLoupeActive ? t.addSnapshotTitle : t.addSnapshotDisabledTitle}
+                className={`inline-flex items-center gap-1 px-3 py-1.5 rounded-xl text-xs font-black border transition-all ${
+                  isLoupeActive
+                    ? "bg-indigo-600 hover:bg-indigo-700 text-white border-indigo-500 shadow-sm"
+                    : "bg-slate-100 dark:bg-slate-800/60 text-slate-400 dark:text-slate-500 border-slate-200 dark:border-white/5 cursor-not-allowed"
+                }`}
+              >
+                <span>{t.addSnapshotBtn}</span>
+              </button>
 
               {/* Capture Zoomed Crop PNG */}
               <button
@@ -1194,6 +1516,96 @@ const VideoComparison: React.FC<VideoComparisonProps> = ({ job, onJobReanalyzed,
             </span>
           )}
         </div>
+
+        {/* Loupe Snapshot Tray */}
+        {loupeSnapshots.length > 0 && (
+          <div
+            data-testid="loupe-snapshot-tray"
+            className="mb-3 bg-white dark:bg-[#161824] rounded-2xl px-4 py-2.5 border border-slate-200 dark:border-white/10 shadow-sm print:hidden transition-colors"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+              <span
+                data-testid="loupe-snapshot-tray-title"
+                className="text-[11px] font-extrabold text-slate-600 dark:text-slate-300 uppercase tracking-wider"
+              >
+                {`${t.snapshotTrayLabel} (${loupeSnapshots.length})`}
+              </span>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  data-testid="loupe-download-all-btn"
+                  disabled={isDownloadingAllSnapshots}
+                  onClick={handleDownloadAllSnapshots}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-black bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white shadow-xs transition-colors"
+                >
+                  <span aria-hidden="true">⬇</span>
+                  <span>{`${t.downloadAllSnapshotsBtn} (${loupeSnapshots.length})`}</span>
+                </button>
+                <button
+                  type="button"
+                  data-testid="loupe-clear-snapshots-btn"
+                  onClick={handleClearSnapshots}
+                  className="inline-flex items-center px-2.5 py-1 rounded-lg text-xs font-bold bg-slate-100 dark:bg-slate-800 hover:bg-rose-50 dark:hover:bg-rose-950/40 text-slate-600 dark:text-slate-300 hover:text-rose-600 dark:hover:text-rose-300 border border-slate-200 dark:border-white/10 transition-colors"
+                >
+                  {t.clearSnapshotsBtn}
+                </button>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-2 overflow-x-auto pb-1">
+              {loupeSnapshots.map((snap, idx) => (
+                <div
+                  key={snap.id}
+                  data-testid={`loupe-snapshot-item-${idx}`}
+                  className="relative flex-shrink-0 flex items-center gap-2 p-1.5 pr-6 rounded-xl bg-slate-50 dark:bg-[#12131c] border border-slate-200 dark:border-white/10 hover:border-indigo-400 dark:hover:border-cyan-500/60 transition-colors"
+                >
+                  <button
+                    type="button"
+                    data-testid={`loupe-snapshot-download-${idx}`}
+                    onClick={() => triggerSnapshotDownload(snap)}
+                    title={`${t.downloadSingleSnapshotTitle} (${snap.filename})`}
+                    className="flex items-center gap-2 text-left focus:outline-none"
+                  >
+                    <img
+                      src={snap.dataUrl}
+                      alt={snap.filename}
+                      className="w-11 h-11 rounded-lg object-cover bg-black border border-slate-200 dark:border-white/10 flex-shrink-0"
+                    />
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-1">
+                        <span
+                          className={`px-1.5 py-0.5 rounded text-[9px] font-black uppercase ${
+                            snap.side === "ACCEPT"
+                              ? "bg-indigo-100 dark:bg-indigo-950/80 text-indigo-700 dark:text-indigo-300"
+                              : "bg-cyan-100 dark:bg-cyan-950/80 text-cyan-700 dark:text-cyan-300"
+                          }`}
+                        >
+                          {snap.side}
+                        </span>
+                        <span className="text-[10px] font-black font-mono text-slate-600 dark:text-slate-300">
+                          {snap.zoom}×
+                        </span>
+                      </div>
+                      <div className="text-[10px] font-mono font-bold text-slate-700 dark:text-slate-200 mt-0.5 whitespace-nowrap">
+                        {`${formatPreciseTimelineClock(snap.timestamp)} · ${t.frameAbbrev} ${snap.frameNumber}`}
+                      </div>
+                    </div>
+                  </button>
+                  <button
+                    type="button"
+                    data-testid={`loupe-snapshot-remove-${idx}`}
+                    onClick={() => handleRemoveSnapshot(snap.id)}
+                    title={t.removeSnapshotTitle}
+                    aria-label={t.removeSnapshotTitle}
+                    className="absolute top-1 right-1 w-4 h-4 rounded-full flex items-center justify-center text-[11px] font-black text-slate-400 hover:text-rose-600 dark:hover:text-rose-400 hover:bg-rose-100 dark:hover:bg-rose-950/60 transition-colors"
+                  >
+                    ×
+                  </button>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
 
         {/* Video Players - Side by Side or Single Mode (never unmounting hidden <video>) */}
         <div
@@ -1321,6 +1733,8 @@ const VideoComparison: React.FC<VideoComparisonProps> = ({ job, onJobReanalyzed,
                     baseId={job.cradle_id || job.id}
                     side="ACC"
                     timestampSeconds={currentTime}
+                    fps={effectiveFps}
+                    frameNumber={currentFrameNumber}
                     lang={lang}
                     onExportError={(msg) => setLoupeError(msg)}
                   />
@@ -1512,6 +1926,8 @@ const VideoComparison: React.FC<VideoComparisonProps> = ({ job, onJobReanalyzed,
                     baseId={job.cradle_id || job.id}
                     side="EMIS"
                     timestampSeconds={currentTime}
+                    fps={effectiveFps}
+                    frameNumber={currentFrameNumber}
                     lang={lang}
                     onExportError={(msg) => setLoupeError(msg)}
                   />
