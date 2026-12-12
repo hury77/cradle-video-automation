@@ -1,5 +1,6 @@
 import React from "react";
-import { render, screen, fireEvent, waitFor } from "@testing-library/react";
+import { render, screen, fireEvent, waitFor, within } from "@testing-library/react";
+import WaveSurfer from "wavesurfer.js";
 import VideoLoupeOverlay, {
   buildLoupeFilename,
   computeObjectContainMetrics,
@@ -96,6 +97,13 @@ describe("VideoLoupeOverlay math, pinning, zoom, and PNG export", () => {
     pauseSpy = jest
       .spyOn(window.HTMLMediaElement.prototype, "pause")
       .mockImplementation(() => {});
+
+    (WaveSurfer.create as jest.Mock).mockImplementation(() => ({
+      on: jest.fn(),
+      load: jest.fn().mockResolvedValue(undefined),
+      setOptions: jest.fn(),
+      destroy: jest.fn(),
+    }));
 
     (global as any).fetch = jest.fn().mockResolvedValue({
       ok: true,
@@ -308,6 +316,13 @@ describe("VideoComparison Single Mode, Loupe integration, keyboard shortcuts, an
     pauseSpy = jest
       .spyOn(window.HTMLMediaElement.prototype, "pause")
       .mockImplementation(() => {});
+
+    (WaveSurfer.create as jest.Mock).mockImplementation(() => ({
+      on: jest.fn(),
+      load: jest.fn().mockResolvedValue(undefined),
+      setOptions: jest.fn(),
+      destroy: jest.fn(),
+    }));
 
     (global as any).fetch = jest.fn().mockResolvedValue({
       ok: true,
@@ -876,5 +891,255 @@ describe("VideoComparison Single Mode, Loupe integration, keyboard shortcuts, an
     // Clear entire tray
     fireEvent.click(screen.getByTestId("loupe-clear-snapshots-btn"));
     expect(screen.queryByTestId("loupe-snapshot-tray")).toBeNull();
+    expect(screen.queryByTestId("loupe-print-section")).toBeNull();
+  });
+
+  test("renders Loupe Inspection Snapshots print section, report section ordering, and full PL/EN localization", async () => {
+    const mockSpecReport: HumanVerdictReport = {
+      verdict: "PASS",
+      status_label: "Zgodny ze specyfikacją",
+      summary: "Plik spełnia wymagania specyfikacji.",
+      profile_id: "youtube_16x9",
+      profile_sha256: null,
+      profile_description: "YouTube 16:9 HD",
+      flags: [],
+      failed_items: [],
+      review_items: [],
+      passed_items: [
+        {
+          rule_id: "video.resolution",
+          label: "Rozdzielczość obrazu",
+          status: "PASS",
+          status_label: "Zgodny",
+          strength: "required",
+          source: "spec",
+          source_label: "Specyfikacja profilu",
+          measured: "1920x1080",
+          required: "1920x1080",
+          description: "zmierzono: 1920x1080; wymagano: 1920x1080",
+        },
+      ],
+      info_items: [],
+      safe_zones: [],
+    };
+
+    (global as any).fetch = jest.fn().mockImplementation((url: string) => {
+      if (String(url).includes("/results")) {
+        return Promise.resolve({
+          ok: true,
+          json: async () => ({
+            job_id: 42,
+            job_name: "Test QA Job",
+            status: "completed",
+            publisher: "YouTube",
+            overall_result: {
+              overall_similarity: 0.96,
+              is_match: true,
+              video_similarity: 0.95,
+              audio_similarity: 0.98,
+              video_differences_count: 1,
+              audio_differences_count: 0,
+              report_data: {
+                video: {
+                  diff_frames: { "1": "/uploads/temp/job_42/diff_frames/diff_1.0.png" },
+                },
+                audio: {
+                  has_loudness_differences: false,
+                  loudness: {
+                    acceptance: { integrated_lufs: -14.0, true_peak_db: -1.2, duration_seconds: 15 },
+                    emission: null,
+                    comparison: {
+                      lufs_difference: 0.1,
+                      peak_difference_db: 0.2,
+                      is_lufs_match: true,
+                      is_peak_match: true,
+                    },
+                    has_loudness_differences: false,
+                  },
+                  similarity: {
+                    mfcc_similarity: 0.98,
+                    spectral_similarity: 0.98,
+                    overall_audio_similarity: 0.98,
+                  },
+                  voiceover: {
+                    voice_similarity: 0.99,
+                    is_same_voice: true,
+                    timing: { average_offset_seconds: 0.0, is_synced: true },
+                  },
+                  speech_to_text: {
+                    text_similarity: 1.0,
+                    is_text_match: true,
+                    acceptance_text: "Test",
+                    emission_text: "Test",
+                    timeline_data: {
+                      acceptance_segments: [{ start: 0, end: 2, text: "Test lektora" }],
+                      emission_segments: [{ start: 0, end: 2, text: "Test lektora" }],
+                      aligned_dialog_timeline: [
+                        { timestamp: 0, acceptance: "Test lektora", emission: "Test lektora", has_mismatch: false },
+                      ],
+                    },
+                  },
+                },
+              },
+            },
+            video_result: {
+              similarity_score: 0.95,
+              total_frames: 375,
+              different_frames: 3,
+              ssim_score: 0.95,
+              histogram_similarity: 0.99,
+            },
+            audio_result: {
+              similarity_score: 0.98,
+              spectral_similarity: 0.98,
+              mfcc_similarity: 0.98,
+            },
+            differences: [
+              {
+                timestamp_seconds: 1.0,
+                duration_seconds: 0.04,
+                difference_type: "video_frame",
+                severity: "medium",
+                confidence: 0.92,
+                description: null,
+              },
+            ],
+            spec_qa_report: mockSpecReport,
+          }),
+        });
+      }
+      return Promise.resolve({
+        ok: true,
+        json: async () => ({ exists: false }),
+        blob: async () => new Blob(["media"], { type: "video/mp4" }),
+      });
+    });
+
+    const completedJob: ComparisonJob = {
+      ...baseJob,
+      status: "completed",
+    };
+
+    const { container, rerender } = render(<VideoComparison job={completedJob} lang="PL" />);
+    const videos = container.querySelectorAll("video");
+    videos.forEach((v) => {
+      Object.defineProperty(v, "videoWidth", { value: 1920, configurable: true });
+      Object.defineProperty(v, "videoHeight", { value: 1080, configurable: true });
+    });
+    [
+      screen.getByTestId("acceptance-video-container"),
+      screen.getByTestId("emission-video-container"),
+    ].forEach((el) => {
+      Object.defineProperty(el, "clientWidth", { value: 640, configurable: true });
+      Object.defineProperty(el, "clientHeight", { value: 360, configurable: true });
+    });
+
+    await waitFor(() => {
+      expect(screen.getByTestId("spec-report-card")).toBeInTheDocument();
+    });
+
+    // Initially no loupe print section
+    expect(screen.queryByTestId("loupe-print-section")).toBeNull();
+
+    // Capture 2 Loupe snapshots (EMIS @ frame 5, ACCEPT @ frame 5)
+    fireEvent.click(screen.getByTestId("view-mode-emission"));
+    fireEvent.click(screen.getByTestId("loupe-toggle-btn"));
+    fireEvent.keyDown(window, { key: "ArrowRight", shiftKey: true }); // +5f -> 0.20s, kl. 5
+    fireEvent.click(screen.getByTestId("loupe-add-snapshot-btn"));
+
+    await waitFor(() => {
+      expect(screen.getByTestId("loupe-print-section")).toBeInTheDocument();
+    });
+
+    fireEvent.keyDown(window, { key: "1" }); // Switch to Acceptance
+    fireEvent.click(screen.getByTestId("loupe-zoom-6x"));
+    fireEvent.click(screen.getByTestId("loupe-add-snapshot-btn"));
+
+    await waitFor(() => {
+      expect(screen.getByTestId("loupe-print-section-count")).toHaveTextContent("2");
+    });
+
+    // Expand Results Panel to verify section ordering and PL translations
+    fireEvent.click(screen.getByTestId("toggle-results-btn"));
+
+    expect(screen.getByText("WYDAWCA")).toBeInTheDocument();
+    expect(screen.getByTestId("export-pdf-btn")).toHaveTextContent("Eksportuj PDF");
+    expect(screen.getByText("Wyniki porównania")).toBeInTheDocument();
+    expect(screen.getByText("Zgodność ogólna")).toBeInTheDocument();
+    expect(screen.getByText("Zgodność wideo")).toBeInTheDocument();
+    expect(screen.getByText("3 / 375 różnych klatek")).toBeInTheDocument();
+    expect(screen.getByText("Zgodność audio")).toBeInTheDocument();
+    expect(screen.getByText(/Porównanie audio/)).toBeInTheDocument();
+    expect(screen.getByText("Głośność akceptu (LUFS)")).toBeInTheDocument();
+    expect(screen.getByText("Szczyt rzeczywisty:")).toBeInTheDocument();
+    expect(screen.getByText("Brak danych")).toBeInTheDocument();
+    expect(screen.getByText("✓ TAK")).toBeInTheDocument();
+    expect(screen.getByText(/Porównanie transkrypcji \(Whisper\)/)).toBeInTheDocument();
+    expect(screen.getByTestId("transcript-timeline-scroll")).toHaveClass(
+      "print:max-h-none",
+      "print:overflow-visible"
+    );
+    const inspectSection = screen.getByTestId("inspect-differences-print-section");
+    expect(
+      within(inspectSection).getByText("Analiza Różnic Klatek (Inspect Differences)")
+    ).toBeInTheDocument();
+    expect(within(inspectSection).getByText("Różnica wizualna")).toBeInTheDocument();
+    expect(within(inspectSection).getByText("Mapa ciepła")).toBeInTheDocument();
+    expect(within(inspectSection).getByText(/Pewność:/)).toBeInTheDocument();
+
+    const loupePrintSection = screen.getByTestId("loupe-print-section");
+    expect(loupePrintSection).toHaveClass("hidden", "print:block");
+    expect(screen.getByTestId("loupe-print-section-title")).toHaveTextContent(
+      "Zrzuty z inspekcji lupą"
+    );
+    expect(screen.getByTestId("loupe-print-grid")).toHaveClass("grid-cols-2", "gap-4");
+    expect(screen.getByTestId("loupe-print-card-0")).toHaveClass("break-inside-avoid");
+    expect(screen.getByTestId("loupe-print-card-0")).toHaveTextContent("EMIS");
+    expect(screen.getByTestId("loupe-print-card-0")).toHaveTextContent("4×");
+    expect(screen.getByTestId("loupe-print-card-0")).toHaveTextContent("00:00.20 · kl. 5");
+    expect(screen.getByTestId("loupe-print-card-1")).toHaveTextContent("ACCEPT");
+    expect(screen.getByTestId("loupe-print-card-1")).toHaveTextContent("6×");
+
+    // Verify section DOM ordering: SpecReportCard -> Audio Comparison -> Inspect Differences -> Loupe Snapshots
+    const specCard = screen.getByTestId("spec-report-card");
+    const audioSection = container.querySelector("#audio-results-section")!;
+    expect(
+      specCard.compareDocumentPosition(audioSection) & Node.DOCUMENT_POSITION_FOLLOWING
+    ).toBeTruthy();
+    expect(
+      audioSection.compareDocumentPosition(inspectSection) & Node.DOCUMENT_POSITION_FOLLOWING
+    ).toBeTruthy();
+    expect(
+      inspectSection.compareDocumentPosition(loupePrintSection) & Node.DOCUMENT_POSITION_FOLLOWING
+    ).toBeTruthy();
+
+    // Switch language to EN and verify all translated report and print strings
+    rerender(<VideoComparison job={completedJob} lang="EN" />);
+
+    expect(screen.getByText("PUBLISHER")).toBeInTheDocument();
+    expect(screen.getByTestId("export-pdf-btn")).toHaveTextContent("Export PDF");
+    expect(screen.getByText("Comparison Results")).toBeInTheDocument();
+    expect(screen.getByText("Overall Similarity")).toBeInTheDocument();
+    expect(screen.getByText("Video Similarity")).toBeInTheDocument();
+    expect(screen.getByText("3 / 375 frames differ")).toBeInTheDocument();
+    expect(screen.getByText("Audio Similarity")).toBeInTheDocument();
+    expect(screen.getByText(/Audio Comparison/)).toBeInTheDocument();
+    expect(screen.getByText("Acceptance LUFS")).toBeInTheDocument();
+    expect(screen.getByText("True Peak:")).toBeInTheDocument();
+    expect(screen.getByText("No data")).toBeInTheDocument();
+    expect(screen.getByText("✓ YES")).toBeInTheDocument();
+    expect(screen.getByText(/Transcript Comparison \(Whisper\)/)).toBeInTheDocument();
+
+    const inspectSectionEn = screen.getByTestId("inspect-differences-print-section");
+    expect(
+      within(inspectSectionEn).getByText("Frame Differences Analysis (Inspect Differences)")
+    ).toBeInTheDocument();
+    expect(within(inspectSectionEn).getByText("Visual Difference")).toBeInTheDocument();
+    expect(within(inspectSectionEn).getByText("Heatmap")).toBeInTheDocument();
+    expect(within(inspectSectionEn).getByText(/Confidence:/)).toBeInTheDocument();
+    expect(screen.getByTestId("loupe-print-section-title")).toHaveTextContent(
+      "Loupe Inspection Snapshots"
+    );
+    expect(screen.getByTestId("loupe-print-card-0")).toHaveTextContent("00:00.20 · fr. 5");
   });
 });

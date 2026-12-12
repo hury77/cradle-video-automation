@@ -58,16 +58,43 @@ const sampleReport: HumanVerdictReport = {
 };
 
 describe("SpecReportCard", () => {
-  test("renders failed and review items expanded and passed items collapsed by default", () => {
+  test("renders failed and review items expanded and keeps passed items print-visible while collapsed on screen by default", () => {
     render(<SpecReportCard report={sampleReport} />);
 
     expect(screen.getByText("Niezgodny ze specyfikacją")).toBeInTheDocument();
     expect(screen.getByText("Klatkaż (FPS)")).toBeInTheDocument();
     expect(screen.getByText("Czas trwania wideo (s)")).toBeInTheDocument();
-    expect(screen.queryByText("Rozdzielczość obrazu")).not.toBeInTheDocument();
 
-    fireEvent.click(screen.getByText("Zaliczone kontrole (1)"));
+    // Passed items remain mounted in DOM with print:grid even when showPassed is collapsed
+    const passedList = screen.getByTestId("spec-passed-list");
+    expect(passedList).toHaveClass(
+      "hidden",
+      "print:grid",
+      "print:grid-cols-1",
+      "md:print:grid-cols-2",
+      "print:gap-2"
+    );
     expect(screen.getByText("Rozdzielczość obrazu")).toBeInTheDocument();
+
+    // Accordion chevron is hidden in print mode
+    const toggleBtn = screen.getByRole("button", { name: /Zaliczone kontrole \(1\)/ });
+    const chevronSvg = toggleBtn.querySelector("svg");
+    expect(chevronSvg).toHaveClass("print:hidden");
+
+    // Check tiles prevent mid-card page breaks in print
+    const passedCard = screen.getByText("Rozdzielczość obrazu").closest(".break-inside-avoid");
+    expect(passedCard).not.toBeNull();
+    expect(passedCard).toHaveClass("print:border-emerald-300");
+
+    fireEvent.click(toggleBtn);
+    expect(passedList).not.toHaveClass("hidden");
+    expect(passedList).toHaveClass(
+      "grid",
+      "grid-cols-1",
+      "md:grid-cols-2",
+      "gap-2",
+      "print:grid"
+    );
 
     expect(screen.getByTestId("spec-failed-list")).toHaveClass(
       "grid",

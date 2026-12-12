@@ -1140,17 +1140,17 @@ const VideoComparison: React.FC<VideoComparisonProps> = ({ job, onJobReanalyzed,
 
   const getOverallStatus = (similarity: number) => {
     if (similarity >= 0.95)
-      return { label: "Excellent Match", color: "text-green-600", bg: "bg-green-100", animate: false };
+      return { label: t.statusExcellentMatch, color: "text-green-600", bg: "bg-green-100", animate: false };
     if (similarity >= 0.9)
-      return { label: "Good Match", color: "text-blue-600", bg: "bg-blue-100", animate: false };
+      return { label: t.statusGoodMatch, color: "text-blue-600", bg: "bg-blue-100", animate: false };
     if (similarity >= 0.8)
-      return { label: "Fair Match", color: "text-yellow-600", bg: "bg-yellow-100", animate: false };
+      return { label: t.statusFairMatch, color: "text-yellow-600", bg: "bg-yellow-100", animate: false };
     if (similarity > 0)
-      return { label: "Poor Match", color: "text-red-600", bg: "bg-red-100", animate: false };
+      return { label: t.statusPoorMatch, color: "text-red-600", bg: "bg-red-100", animate: false };
     // similarity === 0: check job.status to distinguish "still running" vs "completed with no score"
     if (job.status === "completed")
-      return { label: "Completed", color: "text-green-700", bg: "bg-green-100", animate: false };
-    return { label: "Processing...", color: "text-gray-600", bg: "bg-gray-100", animate: true };
+      return { label: t.statusCompletedBadge, color: "text-green-700", bg: "bg-green-100", animate: false };
+    return { label: t.statusProcessingBadge, color: "text-gray-600", bg: "bg-gray-100", animate: true };
   };
 
 
@@ -1166,6 +1166,75 @@ const VideoComparison: React.FC<VideoComparisonProps> = ({ job, onJobReanalyzed,
   }, [job.emission_file]);
 
   const status = getOverallStatus(overallScore);
+
+  const loupePrintSection =
+    loupeSnapshots.length > 0 ? (
+      <div
+        data-testid="loupe-print-section"
+        className="hidden print:block mt-8 pt-6 border-t border-slate-200 dark:border-white/10 print:border-slate-300 break-inside-avoid page-break-inside-avoid"
+      >
+        <div className="flex items-center justify-between mb-4">
+          <div className="flex items-center space-x-2">
+            <span className="text-base" aria-hidden="true">
+              🔍
+            </span>
+            <h3
+              data-testid="loupe-print-section-title"
+              className="text-lg font-black text-slate-900 dark:text-white"
+            >
+              {t.loupePrintSectionTitle}
+            </h3>
+            <span
+              data-testid="loupe-print-section-count"
+              className="px-2.5 py-0.5 rounded-full text-xs font-bold bg-indigo-100 dark:bg-indigo-950/60 text-indigo-700 dark:text-cyan-300 border border-indigo-200 dark:border-indigo-800/40 print:border-indigo-300"
+            >
+              {loupeSnapshots.length}
+            </span>
+          </div>
+        </div>
+
+        <div
+          data-testid="loupe-print-grid"
+          className="grid grid-cols-2 gap-4"
+        >
+          {loupeSnapshots.map((snap, idx) => (
+            <div
+              key={`loupe-print-${snap.id}`}
+              data-testid={`loupe-print-card-${idx}`}
+              className="bg-slate-50 dark:bg-[#12131c] rounded-xl p-3 border border-slate-200 dark:border-white/10 print:border-slate-300 flex flex-col justify-between break-inside-avoid page-break-inside-avoid shadow-sm print:shadow-none"
+            >
+              <div className="flex items-center justify-between gap-2 mb-2">
+                <div className="flex items-center gap-1.5">
+                  <span
+                    className={`px-2 py-0.5 rounded-md text-[10px] font-black uppercase border ${
+                      snap.side === "ACCEPT"
+                        ? "bg-indigo-100 dark:bg-indigo-950/80 text-indigo-700 dark:text-indigo-300 border-indigo-200 dark:border-indigo-800/40 print:border-indigo-300"
+                        : "bg-cyan-100 dark:bg-cyan-950/80 text-cyan-700 dark:text-cyan-300 border-cyan-200 dark:border-cyan-800/40 print:border-cyan-300"
+                    }`}
+                  >
+                    {snap.side}
+                  </span>
+                  <span className="px-2 py-0.5 rounded-md text-[11px] font-black font-mono bg-slate-200/80 dark:bg-slate-800 text-slate-800 dark:text-slate-200 border border-slate-300 dark:border-white/10 print:border-slate-300">
+                    {snap.zoom}×
+                  </span>
+                </div>
+                <span className="text-xs font-mono font-bold text-slate-700 dark:text-slate-200">
+                  {`${formatPreciseTimelineClock(snap.timestamp)} · ${t.frameAbbrev} ${snap.frameNumber}`}
+                </span>
+              </div>
+
+              <div className="bg-black rounded-lg overflow-hidden border border-slate-200 dark:border-white/10 print:border-slate-300 flex items-center justify-center">
+                <img
+                  src={snap.dataUrl}
+                  alt={snap.filename}
+                  className="w-full max-h-64 object-contain"
+                />
+              </div>
+            </div>
+          ))}
+        </div>
+      </div>
+    ) : null;
 
   return (
     <div className="min-h-screen print:min-h-0 print:h-auto print:p-0 bg-slate-50 dark:bg-[#0d0e15] text-slate-900 dark:text-slate-100 p-6 transition-colors duration-200">
@@ -1196,11 +1265,12 @@ const VideoComparison: React.FC<VideoComparisonProps> = ({ job, onJobReanalyzed,
               </div>
 
               <button
+                data-testid="toggle-results-btn"
                 onClick={() => setShowResults(!showResults)}
                 className="inline-flex items-center px-4 py-2 border border-slate-200 dark:border-white/10 rounded-xl text-xs font-bold text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 focus:outline-none transition-colors shadow-sm"
               >
                 <ChartBarSquareIcon className="w-4 h-4 mr-2 text-indigo-600 dark:text-cyan-400" />
-                {showResults ? (lang === "PL" ? "Ukryj Wyniki" : "Hide Results") : (lang === "PL" ? "Pokaż Wyniki" : "Show Results")}
+                {showResults ? t.hideResultsBtn : t.showResultsBtn}
               </button>
 
               {/* Inspect Button */}
@@ -1234,8 +1304,8 @@ const VideoComparison: React.FC<VideoComparisonProps> = ({ job, onJobReanalyzed,
             </div>
 
             {/* Publisher */}
-            <div className="bg-slate-50 dark:bg-[#12131c] p-3 rounded-xl border border-slate-200/60 dark:border-white/5">
-              <span className="text-[10px] font-extrabold text-brand-cobalt uppercase block mb-0.5">PUBLISHER</span>
+            <div className="bg-slate-50 dark:bg-[#12131c] p-3 rounded-xl border border-slate-200/60 dark:border-white/5 print:border-slate-300">
+              <span className="text-[10px] font-extrabold text-brand-cobalt uppercase block mb-0.5">{t.publisherLabel}</span>
               <span className="font-bold text-slate-900 dark:text-white text-sm truncate block">
                 {results?.publisher || job.publisher || "—"}
               </span>
@@ -2028,7 +2098,7 @@ const VideoComparison: React.FC<VideoComparisonProps> = ({ job, onJobReanalyzed,
                     {/* 1. VIDEO Differences Track (RED PASKI) */}
                     <div className="flex items-center space-x-3 w-full">
                       <span className="text-[10px] font-bold text-red-600 dark:text-rose-400 uppercase w-12 text-right flex-shrink-0">
-                        Video
+                        {t.videoTrackLabel}
                       </span>
                       <div className="relative h-4 flex-grow bg-slate-100 dark:bg-[#12131c] rounded-lg border border-slate-200 dark:border-white/10 flex items-center overflow-hidden">
                         {displayDuration > 0 && videoDiffs.map((diff, index) => {
@@ -2058,7 +2128,7 @@ const VideoComparison: React.FC<VideoComparisonProps> = ({ job, onJobReanalyzed,
                     {/* 2. AUDIO Differences Track (INDIGO PASKI) */}
                     <div className="flex items-center space-x-3 w-full">
                       <span className="text-[10px] font-bold text-indigo-600 dark:text-indigo-400 uppercase w-12 text-right flex-shrink-0">
-                        Audio
+                        {t.audioTrackLabel}
                       </span>
                       <div className="relative h-4 flex-grow bg-slate-100 dark:bg-[#12131c] rounded-lg border border-slate-200 dark:border-white/10 flex items-center overflow-hidden">
                         {audioDiffSegments.map((seg: any, index: number) => {
@@ -2114,31 +2184,32 @@ const VideoComparison: React.FC<VideoComparisonProps> = ({ job, onJobReanalyzed,
           <div className="flex items-center justify-center gap-6 text-xs text-slate-500 dark:text-slate-400 mt-4 pt-3 border-t border-slate-100 dark:border-white/5">
             <div className="flex items-center font-bold">
               <div className="w-2.5 h-2.5 bg-red-600 dark:bg-rose-500 rounded-full mr-2 shadow-sm"></div>
-              Video Differences
+              {t.videoDifferences}
             </div>
 
             <div className="flex items-center font-bold">
               <div className="w-2.5 h-2.5 bg-indigo-500 dark:bg-indigo-400 rounded-full mr-2 shadow-sm"></div>
-              Audio Differences
+              {t.audioDifferences}
             </div>
           </div>
         </div>
 
         {/* Results Panel */}
         {showResults && (
-          <div className="bg-white dark:bg-[#161824] rounded-2xl shadow-xl border border-slate-200 dark:border-white/10 p-6 transition-colors">
+          <div className="bg-white dark:bg-[#161824] rounded-2xl shadow-xl print:shadow-none border border-slate-200 dark:border-white/10 print:border-slate-300 p-6 transition-colors">
             <div className="flex flex-wrap items-center justify-between gap-4 mb-6">
               <div className="flex items-center">
                 <DocumentChartBarIcon className="w-6 h-6 text-indigo-600 dark:text-cyan-400 mr-3" />
                 <h2 className="text-xl font-black text-slate-900 dark:text-white">
-                  Comparison Results
+                  {t.comparisonResultsTitle}
                 </h2>
-                {loading && <span className="ml-2 text-xs font-bold text-slate-400">(Loading...)</span>}
+                {loading && <span className="ml-2 text-xs font-bold text-slate-400">{t.loadingParens}</span>}
               </div>
 
               <div className="flex items-center space-x-3">
                  {/* Print Button - visible on screen, hidden on print */}
                  <button
+                    data-testid="export-pdf-btn"
                     onClick={() => {
                       const oldTitle = document.title;
                       document.title = job.cradle_id ? `${job.cradle_id}` : job.job_name || 'report';
@@ -2152,17 +2223,17 @@ const VideoComparison: React.FC<VideoComparisonProps> = ({ job, onJobReanalyzed,
                     <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                       <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M17 17h2a2 2 0 002-2v-4a2 2 0 00-2-2H5a2 2 0 00-2 2v4a2 2 0 002 2h2m2 4h6a2 2 0 002-2v-4a2 2 0 00-2-2H9a2 2 0 00-2 2v4a2 2 0 002 2zm8-12V5a2 2 0 00-2-2H9a2 2 0 00-2 2v4h10z" />
                     </svg>
-                    <span>Export PDF</span>
+                    <span>{t.exportPdf}</span>
                  </button>
               </div>
 
               {/* Re-analyze dropdown with current level indicator */}
               <div className="flex items-center gap-2 print:hidden">
                 <span className="text-xs font-bold text-slate-500 dark:text-slate-400">
-                  Current: <span className="font-black capitalize text-slate-800 dark:text-slate-200">{job.comparison_type === "automation" ? "Automation" : (job.sensitivity_level || "medium")}</span>
+                  {t.currentLevelLabel} <span className="font-black capitalize text-slate-800 dark:text-slate-200">{job.comparison_type === "automation" ? "Automation" : (job.sensitivity_level || "medium")}</span>
                 </span>
                 <span className="text-slate-300 dark:text-slate-700">|</span>
-                <span className="text-xs font-bold text-slate-500 dark:text-slate-400">Re-analyze:</span>
+                <span className="text-xs font-bold text-slate-500 dark:text-slate-400">{t.reanalyze}:</span>
 
                 {/* Manual Levels */}
                 {(["high", "automation", "vo_transcript"] as const).map((level) => {
@@ -2232,45 +2303,55 @@ const VideoComparison: React.FC<VideoComparisonProps> = ({ job, onJobReanalyzed,
                 {/* Similarity Scores - Minimalist & Unified */}
                 <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mb-8">
                   {/* Overall Similarity */}
-                  <div className="text-center p-5 bg-slate-50 dark:bg-[#12131c] border border-slate-200 dark:border-white/10 rounded-2xl">
+                  <div className="text-center p-5 bg-slate-50 dark:bg-[#12131c] border border-slate-200 dark:border-white/10 print:border-slate-300 rounded-2xl break-inside-avoid page-break-inside-avoid">
                     <div className="text-3xl font-black text-slate-900 dark:text-white mb-1">
                       {Math.round((overallScore || 0) * 100)}%
                     </div>
                     <h3 className="text-xs font-black text-slate-700 dark:text-slate-300 uppercase tracking-wider">
-                      Overall Similarity
+                      {t.overallSimilarity}
                     </h3>
-                    <p className="text-[11px] font-medium text-slate-500 dark:text-slate-400 mt-0.5">Combined analysis</p>
+                    <p className="text-[11px] font-medium text-slate-500 dark:text-slate-400 mt-0.5">{t.combinedAnalysis}</p>
                   </div>
 
                   {/* Video Similarity */}
-                  <div className="text-center p-5 bg-slate-50 dark:bg-[#12131c] border border-slate-200 dark:border-white/10 rounded-2xl">
+                  <div className="text-center p-5 bg-slate-50 dark:bg-[#12131c] border border-slate-200 dark:border-white/10 print:border-slate-300 rounded-2xl break-inside-avoid page-break-inside-avoid">
                     <div className="text-3xl font-black text-slate-900 dark:text-white mb-1">
                       {Math.round((videoSimilarity || 0) * 100)}%
                     </div>
                     <h3 className="text-xs font-black text-slate-700 dark:text-slate-300 uppercase tracking-wider">
-                      Video Similarity
+                      {t.videoSimilarity}
                     </h3>
                     <p className="text-[11px] font-medium text-slate-500 dark:text-slate-400 mt-0.5">
-                      {videoDifferences} / {totalFrames} frames differ
+                      {videoDifferences} / {totalFrames} {t.framesDiffer}
                     </p>
                   </div>
 
                   {/* Audio Similarity */}
-                  <div className="text-center p-5 bg-slate-50 dark:bg-[#12131c] border border-slate-200 dark:border-white/10 rounded-2xl">
+                  <div className="text-center p-5 bg-slate-50 dark:bg-[#12131c] border border-slate-200 dark:border-white/10 print:border-slate-300 rounded-2xl break-inside-avoid page-break-inside-avoid">
                     <div className="text-3xl font-black text-slate-900 dark:text-white mb-1">
                       {results.audio_result?.audio_analysis_data?.audio_comparison_skipped ? "N/A" : (audioSimilarity != null ? `${Math.round(audioSimilarity * 100)}%` : "N/A")}
                     </div>
                     <h3 className="text-xs font-black text-slate-700 dark:text-slate-300 uppercase tracking-wider">
-                      {t.audioDifferences || "Audio Similarity"}
+                      {t.audioSimilarity}
                     </h3>
                     <p className="text-[11px] font-medium text-slate-500 dark:text-slate-400 mt-0.5">
                       {results.audio_result?.audio_analysis_data?.audio_comparison_skipped
-                        ? (results.audio_result?.audio_analysis_data?.audio_mismatch ? (lang === "PL" ? "Błąd: Brak audio w jednym z plików" : "Error: Audio missing in one file") : (lang === "PL" ? "Plik niemy (Brak audio)" : "Silent file (No audio)"))
-                        : (audioSimilarity != null ? "Spectral analysis" : (lang === "PL" ? "Brak ścieżki dźwiękowej" : "No audio track"))}
+                        ? (results.audio_result?.audio_analysis_data?.audio_mismatch ? t.audioMismatchError : t.silentFileNoAudio)
+                        : (audioSimilarity != null ? t.spectralAnalysis : t.noAudioTrack)}
                     </p>
                   </div>
                 </div>
 
+                {/* ======================== SPEC QA REPORT CARD (UNDER SIMILARITY CARDS) ======================== */}
+                {(results.spec_qa_report || job.spec_qa_report || job.status === "completed") && (
+                  <div className="mb-8">
+                    <SpecReportCard
+                      report={results.spec_qa_report ?? job.spec_qa_report ?? null}
+                      skipReason={results.spec_qa_skip_reason ?? job.spec_qa_skip_reason ?? null}
+                      lang={lang}
+                    />
+                  </div>
+                )}
 
                 {/* Audio Results Section */}
                 {results.overall_result?.report_data?.audio?.loudness && (() => {
@@ -2279,39 +2360,39 @@ const VideoComparison: React.FC<VideoComparisonProps> = ({ job, onJobReanalyzed,
                   const similarity = audio.similarity;
 
                   return (
-                    <div id="audio-results-section" className="mb-8 border border-slate-200 dark:border-white/10 rounded-2xl overflow-hidden">
+                    <div id="audio-results-section" className="mb-8 border border-slate-200 dark:border-white/10 print:border-slate-300 rounded-2xl overflow-hidden">
                       {/* Header */}
-                      <div className="flex items-center justify-between p-4 bg-slate-100 dark:bg-[#12131c] border-b border-slate-200 dark:border-white/10">
+                      <div className="flex items-center justify-between p-4 bg-slate-100 dark:bg-[#12131c] border-b border-slate-200 dark:border-white/10 print:border-slate-300">
                         <h3 className="text-xs font-black text-slate-900 dark:text-white flex items-center uppercase tracking-wider">
-                          🔊 Audio Comparison
+                          🔊 {t.audioComparisonTitle}
                           {detectedLanguage && (
-                              <span className="ml-2 px-2 py-0.5 bg-slate-200 dark:bg-slate-800 text-slate-700 dark:text-slate-300 text-[10px] rounded border border-slate-300 dark:border-white/10 font-mono" title="Detected Language">
+                              <span className="ml-2 px-2 py-0.5 bg-slate-200 dark:bg-slate-800 text-slate-700 dark:text-slate-300 text-[10px] rounded border border-slate-300 dark:border-white/10 font-mono" title={t.detectedLanguageTitle}>
                                   {detectedLanguage}
                               </span>
                           )}
                           {audio.has_loudness_differences ? (
                             <span className="ml-2 px-2.5 py-0.5 bg-rose-100 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300 text-[11px] rounded-md font-bold border border-rose-200 dark:border-rose-900/40">
-                              Loudness Differences
+                              {t.loudnessDifferencesBadge}
                             </span>
                           ) : (
                             <span className="ml-2 px-2.5 py-0.5 bg-emerald-100 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 text-[11px] rounded-md font-bold border border-emerald-200 dark:border-emerald-900/40">
-                              ✓ Loudness match
+                              {t.loudnessMatchBadge}
                             </span>
                           )}
                         </h3>
                         {similarity && (
                           <span className="text-lg font-black text-indigo-600 dark:text-cyan-400">
-                            {Math.round((similarity.overall_audio_similarity || 0) * 100)}% match
+                            {Math.round((similarity.overall_audio_similarity || 0) * 100)}% {t.matchSuffix}
                           </span>
                         )}
                       </div>
 
                       {/* Two Panel View - LUFS */}
-                      <div className="grid grid-cols-2 gap-0 border-b border-slate-200 dark:border-white/10">
+                      <div className="grid grid-cols-2 gap-0 border-b border-slate-200 dark:border-white/10 print:border-slate-300 break-inside-avoid page-break-inside-avoid">
                         {/* Acceptance LUFS */}
-                        <div className="border-r border-slate-200 dark:border-white/10">
+                        <div className="border-r border-slate-200 dark:border-white/10 print:border-slate-300">
                           <div className="bg-slate-200 dark:bg-slate-800 text-slate-900 dark:text-white px-4 py-2 font-black text-xs text-center uppercase tracking-wider">
-                            Acceptance LUFS
+                            {t.acceptanceLufs}
                           </div>
                           <div className="p-4 bg-slate-50 dark:bg-slate-900/60">
                             {loudness?.acceptance ? (
@@ -2324,13 +2405,13 @@ const VideoComparison: React.FC<VideoComparisonProps> = ({ job, onJobReanalyzed,
                                 </div>
                                 <div className="text-xs font-bold text-slate-600 dark:text-slate-300 space-y-1">
                                   <div className="flex justify-between">
-                                    <span>True Peak:</span>
+                                    <span>{t.truePeakLabel}</span>
                                     <span className="font-mono">{loudness.acceptance.true_peak_db} dB</span>
                                   </div>
                                 </div>
                               </>
                             ) : (
-                              <p className="text-slate-400 text-xs italic">Brak danych</p>
+                              <p className="text-slate-400 text-xs italic">{t.noData}</p>
                             )}
                           </div>
                         </div>
@@ -2338,7 +2419,7 @@ const VideoComparison: React.FC<VideoComparisonProps> = ({ job, onJobReanalyzed,
                         {/* Emission LUFS */}
                         <div>
                           <div className="bg-slate-200 dark:bg-slate-800 text-slate-900 dark:text-white px-4 py-2 font-black text-xs text-center uppercase tracking-wider">
-                            Emission LUFS
+                            {t.emissionLufs}
                           </div>
                           <div className="p-4 bg-slate-50 dark:bg-slate-900/60">
                             {loudness?.emission ? (
@@ -2351,13 +2432,13 @@ const VideoComparison: React.FC<VideoComparisonProps> = ({ job, onJobReanalyzed,
                                 </div>
                                 <div className="text-xs font-bold text-slate-600 dark:text-slate-300 space-y-1">
                                   <div className="flex justify-between">
-                                    <span>True Peak:</span>
+                                    <span>{t.truePeakLabel}</span>
                                     <span className="font-mono">{loudness.emission.true_peak_db} dB</span>
                                   </div>
                                 </div>
                               </>
                             ) : (
-                              <p className="text-slate-400 text-xs italic">Brak danych</p>
+                              <p className="text-slate-400 text-xs italic">{t.noData}</p>
                             )}
                           </div>
                         </div>
@@ -2365,23 +2446,23 @@ const VideoComparison: React.FC<VideoComparisonProps> = ({ job, onJobReanalyzed,
 
                       {/* Comparison Summary */}
                       {loudness?.comparison && (
-                        <div className="p-4 bg-slate-100 dark:bg-slate-800/60">
+                        <div className="p-4 bg-slate-100 dark:bg-slate-800/60 break-inside-avoid page-break-inside-avoid">
                           <div className="grid grid-cols-2 gap-4 text-center">
                             <div className={`p-3 rounded-xl border ${loudness.comparison.is_lufs_match ? 'bg-emerald-100/60 dark:bg-emerald-950/40 border-emerald-300 dark:border-emerald-900/40 text-emerald-800 dark:text-emerald-300' : 'bg-rose-100/60 dark:bg-rose-950/40 border-rose-300 dark:border-rose-900/40 text-rose-800 dark:text-rose-300'}`}>
-                              <div className="text-xs font-bold opacity-80">LUFS Difference</div>
+                              <div className="text-xs font-bold opacity-80">{t.lufsDifference}</div>
                               <div className="text-sm font-mono font-black mt-1">
                                 {typeof loudness.comparison.lufs_difference === 'number' ? `${loudness.comparison.lufs_difference > 0 ? '+' : ''}${loudness.comparison.lufs_difference.toFixed(1)} LU` : 'N/A'}
                                 <span className="ml-2 text-[10px] font-bold opacity-80">
-                                  ({loudness.comparison.is_lufs_match ? '✓ Within tolerance ±1 LU' : '⚠️ Out of tolerance'})
+                                  ({loudness.comparison.is_lufs_match ? t.withinTolerance1Lu : t.outOfTolerance})
                                 </span>
                               </div>
                             </div>
                             <div className={`p-3 rounded-xl border ${loudness.comparison.is_peak_match ? 'bg-emerald-100/60 dark:bg-emerald-950/40 border-emerald-300 dark:border-emerald-900/40 text-emerald-800 dark:text-emerald-300' : 'bg-rose-100/60 dark:bg-rose-950/40 border-rose-300 dark:border-rose-900/40 text-rose-800 dark:text-rose-300'}`}>
-                              <div className="text-xs font-bold opacity-80">Peak Difference</div>
+                              <div className="text-xs font-bold opacity-80">{t.peakDifference}</div>
                               <div className="text-sm font-mono font-black mt-1">
                                 {typeof loudness.comparison.peak_difference_db === 'number' ? `${loudness.comparison.peak_difference_db > 0 ? '+' : ''}${loudness.comparison.peak_difference_db.toFixed(1)} dB` : 'N/A'}
                                 <span className="ml-2 text-[10px] font-bold opacity-80">
-                                  ({loudness.comparison.is_peak_match ? '✓ Within tolerance ±1 dB' : '⚠️ Out of tolerance'})
+                                  ({loudness.comparison.is_peak_match ? t.withinTolerance1Db : t.outOfTolerance})
                                 </span>
                               </div>
                             </div>
@@ -2390,18 +2471,18 @@ const VideoComparison: React.FC<VideoComparisonProps> = ({ job, onJobReanalyzed,
                       )}
 
                       {/* Audio Waveforms (Stacked) */}
-                      <div className="mt-6 mb-8">
+                      <div className="mt-6 mb-8 px-4 break-inside-avoid page-break-inside-avoid">
                         <h4 className="text-xs font-black text-slate-700 dark:text-slate-200 uppercase tracking-wider mb-3 flex items-center">
                           <span className="bg-slate-100 dark:bg-slate-800 p-1.5 rounded-lg mr-2">🌊</span>
-                          Audio Waveform Comparison
+                          {t.audioWaveformComparison}
                         </h4>
-                        <div className="bg-slate-50 dark:bg-slate-900/60 rounded-2xl border border-slate-200 dark:border-white/10 p-4 space-y-4">
+                        <div className="bg-slate-50 dark:bg-slate-900/60 rounded-2xl border border-slate-200 dark:border-white/10 print:border-slate-300 p-4 space-y-4">
 
                           {/* Acceptance Waveform */}
                           <div className="relative">
                             <div className="flex justify-between items-center mb-1">
                               <div className="flex items-center space-x-1.5">
-                                <span className="text-[11px] font-black text-indigo-600 dark:text-cyan-400 uppercase tracking-wider">Acceptance Audio</span>
+                                <span className="text-[11px] font-black text-indigo-600 dark:text-cyan-400 uppercase tracking-wider">{t.acceptanceAudio}</span>
                                 {waveformTransforms.acceptance.isAligned && (
                                   <span
                                     className="inline-flex items-center justify-center p-0.5 rounded text-cyan-600 dark:text-cyan-400 bg-cyan-50 dark:bg-cyan-950/50 border border-cyan-200 dark:border-cyan-800/50 cursor-help"
@@ -2413,7 +2494,7 @@ const VideoComparison: React.FC<VideoComparisonProps> = ({ job, onJobReanalyzed,
                               </div>
                               {waveformError && (
                                 <span className={`text-[10px] font-bold px-2 rounded border ${waveformError === 'No audio track' ? 'text-slate-500 bg-slate-100 dark:bg-slate-800 border-slate-200 dark:border-white/10' : 'text-rose-500 bg-white dark:bg-slate-900 border-rose-200'}`}>
-                                  {waveformError === 'No audio track' ? waveformError : `Error: ${waveformError}`}
+                                  {waveformError === 'No audio track' ? t.noAudioTrack : `${t.errorPrefix}: ${waveformError}`}
                                 </span>
                               )}
                             </div>
@@ -2436,7 +2517,7 @@ const VideoComparison: React.FC<VideoComparisonProps> = ({ job, onJobReanalyzed,
                           <div className="relative">
                             <div className="flex justify-between items-center mb-1">
                               <div className="flex items-center space-x-1.5">
-                                <span className="text-[11px] font-black text-rose-600 dark:text-rose-400 uppercase tracking-wider">Emission Audio</span>
+                                <span className="text-[11px] font-black text-rose-600 dark:text-rose-400 uppercase tracking-wider">{t.emissionAudio}</span>
                                 {waveformTransforms.emission.isAligned && (
                                   <span
                                     className="inline-flex items-center justify-center p-0.5 rounded text-rose-600 dark:text-rose-400 bg-rose-50 dark:bg-rose-950/50 border border-rose-200 dark:border-rose-800/50 cursor-help"
@@ -2448,7 +2529,7 @@ const VideoComparison: React.FC<VideoComparisonProps> = ({ job, onJobReanalyzed,
                               </div>
                               {emissionWaveformError && (
                                 <span className={`text-[10px] font-bold px-2 rounded border ${emissionWaveformError === 'No audio track' ? 'text-slate-500 bg-slate-100 dark:bg-slate-800 border-slate-200 dark:border-white/10' : 'text-rose-500 bg-white dark:bg-slate-900 border-rose-200'}`}>
-                                  {emissionWaveformError === 'No audio track' ? emissionWaveformError : `Error: ${emissionWaveformError}`}
+                                  {emissionWaveformError === 'No audio track' ? t.noAudioTrack : `${t.errorPrefix}: ${emissionWaveformError}`}
                                 </span>
                               )}
                             </div>
@@ -2472,27 +2553,27 @@ const VideoComparison: React.FC<VideoComparisonProps> = ({ job, onJobReanalyzed,
 
                       {/* Voiceover Comparison (if both have vocals) */}
                       {audio.voiceover && (
-                        <div className={`mt-4 p-4 rounded-2xl border ${audio.voiceover.is_same_voice ? 'bg-emerald-50 dark:bg-emerald-950/40 border-emerald-200 dark:border-emerald-900/40' : 'bg-amber-50 dark:bg-amber-950/40 border-amber-200 dark:border-amber-900/40'}`}>
+                        <div className={`mt-4 mx-4 mb-4 p-4 rounded-2xl border break-inside-avoid page-break-inside-avoid ${audio.voiceover.is_same_voice ? 'bg-emerald-50 dark:bg-emerald-950/40 border-emerald-200 dark:border-emerald-900/40 print:border-emerald-300' : 'bg-amber-50 dark:bg-amber-950/40 border-amber-200 dark:border-amber-900/40 print:border-amber-300'}`}>
                           <h4 className="text-xs font-black text-slate-800 dark:text-slate-200 uppercase tracking-wider mb-3">
-                            🎤 Voiceover Comparison
+                            🎤 {t.voiceoverComparison}
                           </h4>
                           <div className="grid grid-cols-3 gap-4 text-center">
                             <div>
-                              <div className="text-[10px] font-bold text-slate-500 dark:text-slate-400 mb-1">Voice Similarity</div>
+                              <div className="text-[10px] font-bold text-slate-500 dark:text-slate-400 mb-1">{t.voiceSimilarity}</div>
                               <div className={`text-2xl font-black ${audio.voiceover.is_same_voice ? 'text-emerald-600 dark:text-emerald-400' : 'text-amber-600 dark:text-amber-400'}`}>
                                 {Math.round(audio.voiceover.voice_similarity * 100)}%
                               </div>
                             </div>
                             <div>
-                              <div className="text-[10px] font-bold text-slate-500 dark:text-slate-400 mb-1">Same Voice?</div>
+                              <div className="text-[10px] font-bold text-slate-500 dark:text-slate-400 mb-1">{t.sameVoiceQuestion}</div>
                               <div className={`text-lg font-black ${audio.voiceover.is_same_voice ? 'text-emerald-600 dark:text-emerald-400' : 'text-amber-600 dark:text-amber-400'}`}>
-                                {audio.voiceover.is_same_voice ? '✓ TAK' : '⚠️ NIE'}
+                                {audio.voiceover.is_same_voice ? t.yesBadge : t.noBadge}
                               </div>
                             </div>
                             <div>
-                              <div className="text-[10px] font-bold text-slate-500 dark:text-slate-400 mb-1">Sync Status</div>
+                              <div className="text-[10px] font-bold text-slate-500 dark:text-slate-400 mb-1">{t.syncStatus}</div>
                               <div className={`text-lg font-black ${audio.voiceover.timing?.is_synced ? 'text-emerald-600 dark:text-emerald-400' : 'text-amber-600 dark:text-amber-400'}`}>
-                                {audio.voiceover.timing?.is_synced ? '✓ Synced' : `${audio.voiceover.timing?.average_offset_seconds?.toFixed(2)}s offset`}
+                                {audio.voiceover.timing?.is_synced ? t.syncedBadge : `${audio.voiceover.timing?.average_offset_seconds?.toFixed(2)}${t.offsetSuffix}`}
                               </div>
                             </div>
                           </div>
@@ -2501,16 +2582,16 @@ const VideoComparison: React.FC<VideoComparisonProps> = ({ job, onJobReanalyzed,
 
                       {/* Transcript Comparison (HIGH sensitivity only) */}
                       {audio.speech_to_text && (
-                        <div className="mt-4 p-4 bg-slate-50 dark:bg-slate-900/60 rounded-2xl border border-slate-200 dark:border-white/10">
+                        <div className="mt-4 mx-4 mb-4 p-4 bg-slate-50 dark:bg-slate-900/60 rounded-2xl border border-slate-200 dark:border-white/10 print:border-slate-300">
                           <h4 className="flex items-center text-xs font-black text-slate-800 dark:text-slate-200 uppercase tracking-wider mb-3">
-                            📝 Transcript Comparison (Whisper)
+                            📝 {t.transcriptComparisonTitle}
                             {audio.speech_to_text.detected_language && (
-                                <span className="ml-2 px-2 py-0.5 text-[10px] rounded-full bg-indigo-100 dark:bg-indigo-950/60 text-indigo-800 dark:text-indigo-300 uppercase border border-indigo-200 dark:border-indigo-900/40 font-mono" title="Detected Language">
+                                <span className="ml-2 px-2 py-0.5 text-[10px] rounded-full bg-indigo-100 dark:bg-indigo-950/60 text-indigo-800 dark:text-indigo-300 uppercase border border-indigo-200 dark:border-indigo-900/40 font-mono" title={t.detectedLanguageTitle}>
                                     {audio.speech_to_text.detected_language}
                                 </span>
                             )}
                             <span className={`ml-2 px-2 py-0.5 text-[10px] rounded-full font-black ${audio.speech_to_text.is_text_match ? 'bg-emerald-100 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-300' : 'bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300'}`}>
-                              {Math.round(audio.speech_to_text.text_similarity * 100)}% match
+                              {Math.round(audio.speech_to_text.text_similarity * 100)}% {t.matchSuffix}
                             </span>
                           </h4>
 
@@ -2520,11 +2601,11 @@ const VideoComparison: React.FC<VideoComparisonProps> = ({ job, onJobReanalyzed,
                               activeTimeline.length > 0 ? (
                                 <div className="mt-4">
                                   <div className="flex items-center justify-between mb-2">
-                                    <h4 className="text-xs font-black text-slate-800 dark:text-slate-200 uppercase tracking-wider">Detected Dialog Timeline</h4>
+                                    <h4 className="text-xs font-black text-slate-800 dark:text-slate-200 uppercase tracking-wider">{t.detectedDialogTimeline}</h4>
                                     <button
                                       onClick={exportTimelineToXLSX}
-                                      className="flex items-center gap-1 px-2.5 py-1 text-[10px] font-bold text-emerald-700 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800/50 rounded shadow-sm hover:bg-emerald-100 dark:hover:bg-emerald-900/40 transition-colors"
-                                      title="Eksportuj do XLSX"
+                                      className="flex items-center gap-1 px-2.5 py-1 text-[10px] font-bold text-emerald-700 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800/50 rounded shadow-sm hover:bg-emerald-100 dark:hover:bg-emerald-900/40 transition-colors print:hidden"
+                                      title={t.exportToXlsxTitle}
                                     >
                                       <svg xmlns="http://www.w3.org/2000/svg" className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
                                         <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path>
@@ -2537,16 +2618,19 @@ const VideoComparison: React.FC<VideoComparisonProps> = ({ job, onJobReanalyzed,
                                       Excel
                                     </button>
                                   </div>
-                                  <div className="max-h-96 overflow-y-auto border border-slate-200 dark:border-white/10 rounded-xl">
+                                  <div
+                                    data-testid="transcript-timeline-scroll"
+                                    className="max-h-96 overflow-y-auto print:max-h-none print:overflow-visible border border-slate-200 dark:border-white/10 print:border-slate-300 rounded-xl"
+                                  >
                                     <table className="min-w-full divide-y divide-slate-100 dark:divide-white/5 text-xs table-fixed">
-                                      <thead className="bg-slate-100 dark:bg-slate-800/80 sticky top-0 z-10 shadow-sm">
+                                      <thead className="bg-slate-100 dark:bg-slate-800/80 sticky print:static top-0 z-10 shadow-sm">
                                         <tr>
-                                          <th scope="col" className="px-3 py-2 text-left font-black text-slate-500 dark:text-slate-400 uppercase tracking-wider w-24 text-[10px]">Time</th>
+                                          <th scope="col" className="px-3 py-2 text-left font-black text-slate-500 dark:text-slate-400 uppercase tracking-wider w-24 text-[10px]">{t.tableTime}</th>
                                           <th scope="col" className="px-3 py-2 text-left font-black text-indigo-600 dark:text-cyan-400 uppercase tracking-wider w-1/2 text-[10px]">
-                                            Acceptance
+                                            {t.viewModeAcceptance}
                                           </th>
                                           <th scope="col" className="px-3 py-2 text-left font-black text-indigo-600 dark:text-indigo-400 uppercase tracking-wider w-1/2 text-[10px]">
-                                            Emission
+                                            {t.viewModeEmission}
                                           </th>
                                         </tr>
                                       </thead>
@@ -2564,7 +2648,7 @@ const VideoComparison: React.FC<VideoComparisonProps> = ({ job, onJobReanalyzed,
                                           return (
                                             <tr
                                               key={idx}
-                                              className={`hover:bg-slate-50 dark:hover:bg-slate-800/40 cursor-pointer transition-colors ${isMismatch ? 'bg-amber-50/60 dark:bg-amber-950/20' : ''}`}
+                                              className={`hover:bg-slate-50 dark:hover:bg-slate-800/40 cursor-pointer transition-colors break-inside-avoid page-break-inside-avoid ${isMismatch ? 'bg-amber-50/60 dark:bg-amber-950/20' : ''}`}
                                               onClick={() => jumpToDifference(item.timestamp)}
                                             >
                                               <td className="px-3 py-2 whitespace-nowrap font-mono text-xs font-bold text-slate-500 dark:text-slate-400 align-top">
@@ -2595,14 +2679,14 @@ const VideoComparison: React.FC<VideoComparisonProps> = ({ job, onJobReanalyzed,
                                     </table>
                                   </div>
                                   {!hasBackendAlignment && (
-                                    <div className="mt-2 text-center text-[10px] text-slate-500 dark:text-slate-400 italic">
-                                      Uwaga: Wyświetlasz starszy wynik ze zgrubnym dopasowaniem tekstu. Uruchom "Reanalyze", aby wygenerować dokładniejszą tabelę.
+                                    <div className="mt-2 text-center text-[10px] text-slate-500 dark:text-slate-400 italic print:hidden">
+                                      {t.legacyAlignmentWarning}
                                     </div>
                                   )}
                                 </div>
                               ) : (
                                 <div className="text-center p-4 bg-slate-50 dark:bg-slate-900/40 rounded-xl text-slate-400 text-xs font-bold italic">
-                                  No dialog timeline available.
+                                  {t.noDialogTimeline}
                                 </div>
                               )
                             ) : null}
@@ -2615,15 +2699,18 @@ const VideoComparison: React.FC<VideoComparisonProps> = ({ job, onJobReanalyzed,
 
                 {/* ======================== INSPECT DIFFERENCES REPORT SECTION ======================== */}
                 {videoDifferencesFound && (
-                  <div className="hidden print:block mt-8 pt-6 border-t border-slate-200 dark:border-white/10 break-inside-avoid page-break-inside-avoid">
+                  <div
+                    data-testid="inspect-differences-print-section"
+                    className="hidden print:block mt-8 pt-6 border-t border-slate-200 dark:border-white/10 print:border-slate-300 break-inside-avoid page-break-inside-avoid"
+                  >
                     <div className="flex items-center justify-between mb-4">
                       <div className="flex items-center space-x-2">
                         <EyeIcon className="w-5 h-5 text-red-500" />
                         <h3 className="text-lg font-black text-slate-900 dark:text-white">
-                          {t.frameAnalysis || "Frame Differences Analysis (Inspect Differences)"}
+                          {t.frameAnalysis}
                         </h3>
-                        <span className="px-2.5 py-0.5 rounded-full text-xs font-bold bg-rose-100 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300 border border-rose-200 dark:border-rose-800/40">
-                          {videoDiffs.length > 0 ? `${videoDiffs.length} diffs` : `${videoDifferences} frames`}
+                        <span className="px-2.5 py-0.5 rounded-full text-xs font-bold bg-rose-100 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300 border border-rose-200 dark:border-rose-800/40 print:border-rose-300">
+                          {videoDiffs.length > 0 ? `${videoDiffs.length} ${t.diffsUnit}` : `${videoDifferences} ${t.framesUnit}`}
                         </span>
                       </div>
 
@@ -2631,7 +2718,7 @@ const VideoComparison: React.FC<VideoComparisonProps> = ({ job, onJobReanalyzed,
                         onClick={() => setShowInspector(true)}
                         className="px-3.5 py-1.5 bg-gradient-to-r from-[#350F9C] to-[#4960E6] text-white rounded-xl text-xs font-bold hover:opacity-90 transition-all shadow-sm print:hidden flex items-center space-x-1.5"
                       >
-                        <span>{t.openInspector || "Open Interactive Inspector"}</span>
+                        <span>{t.openInspector}</span>
                         <ChevronRightIcon className="w-4 h-4" />
                       </button>
                     </div>
@@ -2657,41 +2744,49 @@ const VideoComparison: React.FC<VideoComparisonProps> = ({ job, onJobReanalyzed,
                             }
                           }
 
+                          const rawDiffType = (diff.difference_type || "").trim();
+                          const diffTypeLabel =
+                            !rawDiffType ||
+                            rawDiffType.toLowerCase() === "video_frame" ||
+                            rawDiffType === "Visual Difference"
+                              ? t.visualDifference
+                              : rawDiffType;
+
                           return (
                             <div
                               key={`diff-report-card-${index}`}
-                              className="bg-slate-50 dark:bg-[#12131c] rounded-xl p-3 border border-slate-200 dark:border-white/10 flex flex-col justify-between break-inside-avoid page-break-inside-avoid shadow-sm"
+                              className="bg-slate-50 dark:bg-[#12131c] rounded-xl p-3 border border-slate-200 dark:border-white/10 print:border-slate-300 flex flex-col justify-between break-inside-avoid page-break-inside-avoid shadow-sm print:shadow-none"
                             >
                               <div>
                                 <div className="flex items-center justify-between mb-2">
-                                  <span className="px-2 py-0.5 bg-red-100 dark:bg-rose-950/60 text-red-700 dark:text-rose-300 font-mono font-bold text-xs rounded-md border border-red-200 dark:border-rose-800/30">
+                                  <span className="px-2 py-0.5 bg-red-100 dark:bg-rose-950/60 text-red-700 dark:text-rose-300 font-mono font-bold text-xs rounded-md border border-red-200 dark:border-rose-800/30 print:border-red-300">
                                     ⏱ {formatTime(time)}
                                   </span>
                                   <span className="text-[10px] font-extrabold text-slate-500 dark:text-slate-400 uppercase tracking-wide">
-                                    {diff.difference_type || 'Visual Difference'}
+                                    {diffTypeLabel}
                                   </span>
                                 </div>
 
                                 {diffImg ? (
-                                  <div className="aspect-video bg-black rounded-lg overflow-hidden border border-slate-200 dark:border-white/10 mb-2.5 relative">
+                                  <div className="aspect-video bg-black rounded-lg overflow-hidden border border-slate-200 dark:border-white/10 print:border-slate-300 mb-2.5 relative">
                                     <img
                                       src={diffImg}
-                                      alt={`Difference at ${formatTime(time)}`}
+                                      alt={`${t.visualDifference} ${formatTime(time)}`}
                                       className="w-full h-full object-contain"
                                     />
                                     <div className="absolute bottom-1 right-1 bg-black/75 backdrop-blur-xs px-1.5 py-0.5 rounded text-[9px] font-bold text-white uppercase border border-white/10">
-                                      Heatmap
+                                      {t.heatmapBadge}
                                     </div>
                                   </div>
                                 ) : (
-                                  <div className="aspect-video bg-slate-200/60 dark:bg-slate-800/60 rounded-lg flex items-center justify-center mb-2.5 text-slate-400 text-xs font-semibold italic border border-slate-300 dark:border-white/5">
-                                    Frame diff detected
+                                  <div className="aspect-video bg-slate-200/60 dark:bg-slate-800/60 rounded-lg flex items-center justify-center mb-2.5 text-slate-400 text-xs font-semibold italic border border-slate-300 dark:border-white/5 print:border-slate-300">
+                                    {t.frameDiffDetected}
                                   </div>
                                 )}
                               </div>
 
-                              <div className="flex items-center justify-between text-[11px] font-bold text-slate-600 dark:text-slate-300 pt-1 border-t border-slate-200/60 dark:border-white/5">
-                                <span>Confidence: <strong className="text-slate-900 dark:text-white">{diff.confidence ? (diff.confidence > 1 ? `${diff.confidence}%` : `${(diff.confidence * 100).toFixed(1)}%`) : 'N/A'}</strong></span>
+                              <div className="flex items-center justify-between text-[11px] font-bold text-slate-600 dark:text-slate-300 pt-1 border-t border-slate-200/60 dark:border-white/5 print:border-slate-200">
+                                <span>{t.confidenceLabel} <strong className="text-slate-900 dark:text-white">{diff.confidence ? (diff.confidence > 1 ? `${diff.confidence}%` : `${(diff.confidence * 100).toFixed(1)}%`) : 'N/A'}</strong></span>
                                 <button
                                   onClick={() => {
                                     jumpToDifference(time);
@@ -2700,7 +2795,7 @@ const VideoComparison: React.FC<VideoComparisonProps> = ({ job, onJobReanalyzed,
                                   }}
                                   className="text-xs font-bold text-indigo-600 dark:text-cyan-400 hover:underline print:hidden flex items-center space-x-0.5"
                                 >
-                                  <span>{t.inspect || "Inspect"}</span>
+                                  <span>{t.inspect}</span>
                                   <span>→</span>
                                 </button>
                               </div>
@@ -2711,27 +2806,45 @@ const VideoComparison: React.FC<VideoComparisonProps> = ({ job, onJobReanalyzed,
                     </div>
                   </div>
                 )}
+
+                {/* ======================== LOUPE SNAPSHOTS REPORT SECTION ======================== */}
+                {loupePrintSection}
               </>
             ) : !loading ? (
-              <div className="text-center py-8 text-gray-500">
-                {job.status === "completed"
-                  ? (lang === "PL" ? "Brak szczegółowych wyników" : "No detailed results available")
-                  : `Job status: ${job.status}.`
-                }
-              </div>
-            ) : null}
+              <>
+                <div className="text-center py-8 text-gray-500">
+                  {job.status === "completed"
+                    ? t.noDetailedResults
+                    : `${t.jobStatusLabel} ${job.status}.`
+                  }
+                </div>
+                {(job.spec_qa_report || job.status === "completed") && (
+                  <div className="mb-4">
+                    <SpecReportCard
+                      report={job.spec_qa_report || null}
+                      skipReason={job.spec_qa_skip_reason || null}
+                      lang={lang}
+                    />
+                  </div>
+                )}
+                {loupePrintSection}
+              </>
+            ) : (
+              loupePrintSection
+            )}
           </div>
         )}
-      </div>
 
-      {/* ======================== SPEC QA REPORT CARD ======================== */}
-      {(results?.spec_qa_report || job.status === "completed") && (
-        <SpecReportCard
-          report={results?.spec_qa_report || null}
-          skipReason={results?.spec_qa_skip_reason || null}
-          lang={lang}
-        />
-      )}
+        {/* Fallback Spec QA Card & Loupe Print Section when showResults is collapsed */}
+        {!showResults && (results?.spec_qa_report || job.spec_qa_report || job.status === "completed") && (
+          <SpecReportCard
+            report={results?.spec_qa_report ?? job.spec_qa_report ?? null}
+            skipReason={results?.spec_qa_skip_reason ?? job.spec_qa_skip_reason ?? null}
+            lang={lang}
+          />
+        )}
+        {!showResults && loupePrintSection}
+      </div>
 
       {/* ======================== QA VERDICT PANEL ======================== */}
       {job.status === "completed" && (

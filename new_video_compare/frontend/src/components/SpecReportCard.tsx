@@ -30,33 +30,33 @@ const VERDICT_STYLES: Record<
   { badge: string; border: string; bg: string }
 > = {
   PASS: {
-    badge: "bg-emerald-100 text-emerald-800 dark:bg-emerald-950/70 dark:text-emerald-300 border-emerald-300 dark:border-emerald-800",
-    border: "border-emerald-200 dark:border-emerald-900/50",
+    badge: "bg-emerald-100 text-emerald-800 dark:bg-emerald-950/70 dark:text-emerald-300 border-emerald-300 dark:border-emerald-800 print:border-emerald-400",
+    border: "border-emerald-200 dark:border-emerald-900/50 print:border-emerald-300",
     bg: "bg-emerald-50/40 dark:bg-emerald-950/15",
   },
   FAIL: {
-    badge: "bg-rose-100 text-rose-800 dark:bg-rose-950/70 dark:text-rose-300 border-rose-300 dark:border-rose-800",
-    border: "border-rose-200 dark:border-rose-900/50",
+    badge: "bg-rose-100 text-rose-800 dark:bg-rose-950/70 dark:text-rose-300 border-rose-300 dark:border-rose-800 print:border-rose-400",
+    border: "border-rose-200 dark:border-rose-900/50 print:border-rose-300",
     bg: "bg-rose-50/40 dark:bg-rose-950/15",
   },
   REVIEW: {
-    badge: "bg-amber-100 text-amber-800 dark:bg-amber-950/70 dark:text-amber-300 border-amber-300 dark:border-amber-800",
-    border: "border-amber-200 dark:border-amber-900/50",
+    badge: "bg-amber-100 text-amber-800 dark:bg-amber-950/70 dark:text-amber-300 border-amber-300 dark:border-amber-800 print:border-amber-400",
+    border: "border-amber-200 dark:border-amber-900/50 print:border-amber-300",
     bg: "bg-amber-50/40 dark:bg-amber-950/15",
   },
   NOT_APPLICABLE: {
-    badge: "bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300 border-slate-300 dark:border-slate-700",
-    border: "border-slate-200 dark:border-white/10",
+    badge: "bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300 border-slate-300 dark:border-slate-700 print:border-slate-400",
+    border: "border-slate-200 dark:border-white/10 print:border-slate-300",
     bg: "bg-white dark:bg-[#161824]",
   },
   NO_PROFILE: {
-    badge: "bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300 border-slate-300 dark:border-slate-700",
-    border: "border-slate-200 dark:border-white/10",
+    badge: "bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300 border-slate-300 dark:border-slate-700 print:border-slate-400",
+    border: "border-slate-200 dark:border-white/10 print:border-slate-300",
     bg: "bg-white dark:bg-[#161824]",
   },
   ERROR: {
-    badge: "bg-rose-100 text-rose-800 dark:bg-rose-950/70 dark:text-rose-300 border-rose-300 dark:border-rose-800",
-    border: "border-rose-200 dark:border-rose-900/50",
+    badge: "bg-rose-100 text-rose-800 dark:bg-rose-950/70 dark:text-rose-300 border-rose-300 dark:border-rose-800 print:border-rose-400",
+    border: "border-rose-200 dark:border-rose-900/50 print:border-rose-300",
     bg: "bg-rose-50/30 dark:bg-rose-950/10",
   },
 };
@@ -90,10 +90,10 @@ const CheckItemRow: React.FC<{
   lang: Language;
 }> = ({ item, tone, lang }) => {
   const toneClasses = {
-    fail: "bg-rose-50 dark:bg-rose-950/30 border-rose-200 dark:border-rose-900/40",
-    review: "bg-amber-50 dark:bg-amber-950/30 border-amber-200 dark:border-amber-900/40",
-    pass: "bg-emerald-50/60 dark:bg-emerald-950/20 border-emerald-200/70 dark:border-emerald-900/30",
-    info: "bg-slate-50 dark:bg-[#12131c] border-slate-200 dark:border-white/10",
+    fail: "bg-rose-50 dark:bg-rose-950/30 border-rose-200 dark:border-rose-900/40 print:border-rose-300",
+    review: "bg-amber-50 dark:bg-amber-950/30 border-amber-200 dark:border-amber-900/40 print:border-amber-300",
+    pass: "bg-emerald-50/60 dark:bg-emerald-950/20 border-emerald-200/70 dark:border-emerald-900/30 print:border-emerald-300",
+    info: "bg-slate-50 dark:bg-[#12131c] border-slate-200 dark:border-white/10 print:border-slate-300",
   }[tone];
 
   const Icon = {
@@ -111,7 +111,7 @@ const CheckItemRow: React.FC<{
   }[tone];
 
   return (
-    <div className={`rounded-xl border p-3 ${toneClasses}`}>
+    <div className={`rounded-xl border p-3 break-inside-avoid page-break-inside-avoid ${toneClasses}`}>
       <div className="flex items-start space-x-2.5">
         <Icon className={`w-5 h-5 mt-0.5 flex-shrink-0 ${iconColor}`} />
         <div className="min-w-0 flex-1">
@@ -147,7 +147,7 @@ const SpecReportCard: React.FC<SpecReportCardProps> = ({
   if (!report) {
     return (
       <div
-        className="mt-6 mx-auto max-w-7xl rounded-2xl shadow-lg border p-6 transition-colors border-amber-200 dark:border-amber-900/50 bg-amber-50/40 dark:bg-amber-950/15"
+        className="mt-6 mx-auto max-w-7xl rounded-2xl shadow-lg print:shadow-none border p-6 transition-colors border-amber-200 dark:border-amber-900/50 print:border-amber-300 bg-amber-50/40 dark:bg-amber-950/15 break-inside-avoid page-break-inside-avoid"
         data-testid="spec-report-card-skipped"
       >
         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 pb-3 border-b border-amber-200/70 dark:border-amber-900/40">
@@ -186,7 +186,7 @@ const SpecReportCard: React.FC<SpecReportCardProps> = ({
 
   return (
     <div
-      className={`mt-6 mx-auto max-w-7xl rounded-2xl shadow-lg border p-6 transition-colors ${style.border} ${style.bg}`}
+      className={`mt-6 mx-auto max-w-7xl rounded-2xl shadow-lg print:shadow-none border p-6 transition-colors ${style.border} ${style.bg}`}
       data-testid="spec-report-card"
     >
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 pb-4 border-b border-slate-200/80 dark:border-white/10">
@@ -290,24 +290,27 @@ const SpecReportCard: React.FC<SpecReportCardProps> = ({
           <button
             type="button"
             onClick={() => setShowPassed((prev) => !prev)}
-            className="w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl bg-slate-100/80 dark:bg-[#12131c] hover:bg-slate-200/70 dark:hover:bg-slate-800/70 border border-slate-200 dark:border-white/10 text-xs font-bold text-slate-700 dark:text-slate-200 transition-colors"
+            className="w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl bg-slate-100/80 dark:bg-[#12131c] hover:bg-slate-200/70 dark:hover:bg-slate-800/70 border border-slate-200 dark:border-white/10 print:border-slate-300 text-xs font-bold text-slate-700 dark:text-slate-200 transition-colors"
           >
             <span>
               {lang === "EN" ? "Passed Checks" : "Zaliczone kontrole"} ({report.passed_items.length})
             </span>
             {showPassed ? (
-              <ChevronUpIcon className="w-4 h-4" />
+              <ChevronUpIcon className="w-4 h-4 print:hidden" />
             ) : (
-              <ChevronDownIcon className="w-4 h-4" />
+              <ChevronDownIcon className="w-4 h-4 print:hidden" />
             )}
           </button>
-          {showPassed && (
-            <div className="mt-2.5 grid grid-cols-1 md:grid-cols-2 gap-2">
-              {report.passed_items.map((item) => (
-                <CheckItemRow key={item.rule_id} item={item} tone="pass" lang={lang} />
-              ))}
-            </div>
-          )}
+          <div
+            data-testid="spec-passed-list"
+            className={`mt-2.5 ${
+              showPassed ? "grid grid-cols-1 md:grid-cols-2 gap-2" : "hidden"
+            } print:grid print:grid-cols-1 md:print:grid-cols-2 print:gap-2`}
+          >
+            {report.passed_items.map((item) => (
+              <CheckItemRow key={item.rule_id} item={item} tone="pass" lang={lang} />
+            ))}
+          </div>
         </div>
       )}
     </div>
