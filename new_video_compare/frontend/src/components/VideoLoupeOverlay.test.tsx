@@ -519,6 +519,18 @@ describe("VideoComparison Single Mode, Loupe integration, keyboard shortcuts, an
     expect(screen.getByTestId("single-frame-counter")).toHaveTextContent(
       "00:00.00 • fr. 0 @ 25 fps"
     );
+    expect(screen.getByTestId("arrow-step-1f")).toHaveAttribute(
+      "title",
+      "Arrow keys ← / → step: 1 frame"
+    );
+    expect(screen.getByTestId("arrow-step-5f")).toHaveAttribute(
+      "title",
+      "Arrow keys ← / → step: 5 frames"
+    );
+    expect(screen.getByTestId("arrow-step-1s")).toHaveAttribute(
+      "title",
+      "Arrow keys ← / → step: 1 second"
+    );
   });
 
   test("parses FPS from spec_qa_report fractions (25/1, 50/1, 30000/1001) and file fps with fallback 25", async () => {
@@ -688,21 +700,66 @@ describe("VideoComparison Single Mode, Loupe integration, keyboard shortcuts, an
       "00:00.00 • kl. 0 @ 25 fps"
     );
 
-    // On-screen step buttons work identically (+1s, +1s, +1s, +5f, +5f -> 3.40s = kl. 85)
-    fireEvent.click(screen.getByTestId("step-forward-1s"));
-    fireEvent.click(screen.getByTestId("step-forward-1s"));
-    fireEvent.click(screen.getByTestId("step-forward-1s"));
-    fireEvent.click(screen.getByTestId("step-forward-5f"));
-    fireEvent.click(screen.getByTestId("step-forward-5f"));
-    expect(screen.getByTestId("single-frame-counter")).toHaveTextContent(
-      "00:03.40 • kl. 85 @ 25 fps"
+    // Verify segmented step selector (1f / 5f / 1s) and frame counter live inside timeline section,
+    // and old +/- step buttons are removed
+    expect(screen.queryByTestId("step-back-1s")).toBeNull();
+    expect(screen.queryByTestId("step-forward-1f")).toBeNull();
+    const timelineSection = screen.getByTestId("timeline-controls-section");
+    const timelineQueries = within(timelineSection);
+    expect(timelineQueries.getByTestId("arrow-step-1f")).toHaveTextContent("1f");
+    expect(timelineQueries.getByTestId("arrow-step-5f")).toHaveTextContent("5f");
+    expect(timelineQueries.getByTestId("arrow-step-1s")).toHaveTextContent("1s");
+    expect(timelineQueries.getByTestId("arrow-step-1f")).toHaveAttribute(
+      "aria-pressed",
+      "true"
+    );
+    expect(timelineQueries.getByTestId("single-frame-counter")).toHaveTextContent(
+      "00:00.00 • kl. 0 @ 25 fps"
+    );
+
+    // Select 5f mode -> plain ArrowRight/ArrowLeft steps ±5 frames, Alt+ArrowRight still overrides to +1s
+    fireEvent.click(timelineQueries.getByTestId("arrow-step-5f"));
+    expect(timelineQueries.getByTestId("arrow-step-5f")).toHaveAttribute(
+      "aria-pressed",
+      "true"
+    );
+    fireEvent.keyDown(window, { key: "ArrowRight" });
+    expect(timelineQueries.getByTestId("single-frame-counter")).toHaveTextContent(
+      "00:00.20 • kl. 5 @ 25 fps"
+    );
+    fireEvent.keyDown(window, { key: "ArrowRight", altKey: true });
+    expect(timelineQueries.getByTestId("single-frame-counter")).toHaveTextContent(
+      "00:01.20 • kl. 30 @ 25 fps"
+    );
+    fireEvent.keyDown(window, { key: "ArrowLeft" });
+    expect(timelineQueries.getByTestId("single-frame-counter")).toHaveTextContent(
+      "00:01.00 • kl. 25 @ 25 fps"
+    );
+
+    // Select 1s mode -> plain ArrowRight/ArrowLeft steps ±1s, Shift+ArrowRight still overrides to +5f
+    fireEvent.click(timelineQueries.getByTestId("arrow-step-1s"));
+    expect(timelineQueries.getByTestId("arrow-step-1s")).toHaveAttribute(
+      "aria-pressed",
+      "true"
+    );
+    fireEvent.keyDown(window, { key: "ArrowRight" });
+    expect(timelineQueries.getByTestId("single-frame-counter")).toHaveTextContent(
+      "00:02.00 • kl. 50 @ 25 fps"
+    );
+    fireEvent.keyDown(window, { key: "ArrowRight", shiftKey: true });
+    expect(timelineQueries.getByTestId("single-frame-counter")).toHaveTextContent(
+      "00:02.20 • kl. 55 @ 25 fps"
+    );
+    fireEvent.keyDown(window, { key: "ArrowLeft" });
+    expect(timelineQueries.getByTestId("single-frame-counter")).toHaveTextContent(
+      "00:01.20 • kl. 30 @ 25 fps"
     );
 
     // Ignore ArrowRight when focus is inside an INPUT element
     const rangeInputs = container.querySelectorAll("input");
     fireEvent.keyDown(rangeInputs[0], { key: "ArrowRight" });
-    expect(screen.getByTestId("single-frame-counter")).toHaveTextContent(
-      "00:03.40 • kl. 85 @ 25 fps"
+    expect(timelineQueries.getByTestId("single-frame-counter")).toHaveTextContent(
+      "00:01.20 • kl. 30 @ 25 fps"
     );
   });
 

@@ -275,6 +275,7 @@ const VideoComparison: React.FC<VideoComparisonProps> = ({ job, onJobReanalyzed,
 
   // Single Mode & Inspection Loupe States
   const [viewMode, setViewMode] = useState<"split" | "acceptance" | "emission">("split");
+  const [arrowStepMode, setArrowStepMode] = useState<"1f" | "5f" | "1s">("1f");
   const [isLoupeActive, setIsLoupeActive] = useState(false);
   const [loupeZoom, setLoupeZoom] = useState<LoupeZoomLevel>(4);
   const [loupePosition, setLoupePosition] = useState<NormalizedPoint>({ nx: 0.5, ny: 0.5 });
@@ -920,12 +921,21 @@ const VideoComparison: React.FC<VideoComparisonProps> = ({ job, onJobReanalyzed,
         }
       }
 
-      if (viewMode !== "split" && (e.key === "ArrowLeft" || e.key === "ArrowRight")) {
+      if (
+        viewMode !== "split" &&
+        (e.key === "ArrowLeft" || e.key === "ArrowRight") &&
+        !e.ctrlKey &&
+        !e.metaKey
+      ) {
         e.preventDefault();
         const direction = e.key === "ArrowRight" ? 1 : -1;
         if (e.altKey) {
           stepTimelineBySeconds(direction * 1.0);
         } else if (e.shiftKey) {
+          stepTimelineByFrames(direction * 5);
+        } else if (arrowStepMode === "1s") {
+          stepTimelineBySeconds(direction * 1.0);
+        } else if (arrowStepMode === "5f") {
           stepTimelineByFrames(direction * 5);
         } else {
           stepTimelineByFrames(direction * 1);
@@ -967,6 +977,7 @@ const VideoComparison: React.FC<VideoComparisonProps> = ({ job, onJobReanalyzed,
   }, [
     showInspector,
     viewMode,
+    arrowStepMode,
     isLoupeActive,
     handleViewModeChange,
     toggleLoupe,
@@ -1407,77 +1418,6 @@ const VideoComparison: React.FC<VideoComparisonProps> = ({ job, onJobReanalyzed,
 
           {viewMode !== "split" ? (
             <div className="flex items-center flex-wrap gap-2">
-              {/* Frame & Second Step Controls + Frame Counter */}
-              <div
-                data-testid="single-frame-step-controls"
-                className="inline-flex items-center rounded-xl bg-slate-100 dark:bg-[#12131c] p-1 border border-slate-200 dark:border-white/10 gap-0.5"
-              >
-                <button
-                  type="button"
-                  data-testid="step-back-1s"
-                  onClick={() => stepTimelineBySeconds(-1)}
-                  title={t.stepBack1sTitle}
-                  className="px-2 py-0.5 rounded-lg text-[11px] font-black font-mono text-slate-700 dark:text-slate-200 hover:bg-white dark:hover:bg-slate-800 transition-colors"
-                >
-                  -1s
-                </button>
-                <button
-                  type="button"
-                  data-testid="step-back-5f"
-                  onClick={() => stepTimelineByFrames(-5)}
-                  title={t.stepBack5fTitle}
-                  className="px-2 py-0.5 rounded-lg text-[11px] font-black font-mono text-slate-700 dark:text-slate-200 hover:bg-white dark:hover:bg-slate-800 transition-colors"
-                >
-                  -5f
-                </button>
-                <button
-                  type="button"
-                  data-testid="step-back-1f"
-                  onClick={() => stepTimelineByFrames(-1)}
-                  title={t.stepBack1fTitle}
-                  className="px-2 py-0.5 rounded-lg text-[11px] font-black font-mono text-slate-700 dark:text-slate-200 hover:bg-white dark:hover:bg-slate-800 transition-colors"
-                >
-                  -1f
-                </button>
-                <span className="mx-0.5 h-3.5 w-px bg-slate-300 dark:bg-white/15" aria-hidden="true" />
-                <button
-                  type="button"
-                  data-testid="step-forward-1f"
-                  onClick={() => stepTimelineByFrames(1)}
-                  title={t.stepForward1fTitle}
-                  className="px-2 py-0.5 rounded-lg text-[11px] font-black font-mono text-slate-700 dark:text-slate-200 hover:bg-white dark:hover:bg-slate-800 transition-colors"
-                >
-                  +1f
-                </button>
-                <button
-                  type="button"
-                  data-testid="step-forward-5f"
-                  onClick={() => stepTimelineByFrames(5)}
-                  title={t.stepForward5fTitle}
-                  className="px-2 py-0.5 rounded-lg text-[11px] font-black font-mono text-slate-700 dark:text-slate-200 hover:bg-white dark:hover:bg-slate-800 transition-colors"
-                >
-                  +5f
-                </button>
-                <button
-                  type="button"
-                  data-testid="step-forward-1s"
-                  onClick={() => stepTimelineBySeconds(1)}
-                  title={t.stepForward1sTitle}
-                  className="px-2 py-0.5 rounded-lg text-[11px] font-black font-mono text-slate-700 dark:text-slate-200 hover:bg-white dark:hover:bg-slate-800 transition-colors"
-                >
-                  +1s
-                </button>
-              </div>
-
-              {/* Current Time & Frame Readout */}
-              <span
-                data-testid="single-frame-counter"
-                title={t.frameCounterTitle}
-                className="inline-flex items-center px-2.5 py-1 rounded-xl bg-slate-100 dark:bg-[#12131c] border border-slate-200 dark:border-white/10 text-[11px] font-mono font-bold text-indigo-700 dark:text-cyan-300 tabular-nums"
-              >
-                {`${formatPreciseTimelineClock(currentTime)} • ${t.frameAbbrev} ${currentFrameNumber} @ ${formatFpsDisplay(effectiveFps)} fps`}
-              </span>
-
               {/* Loupe Toggle */}
               <button
                 type="button"
@@ -2059,7 +1999,10 @@ const VideoComparison: React.FC<VideoComparisonProps> = ({ job, onJobReanalyzed,
         </div>
 
         {/* Synchronized Video Controls - Neutral Card Container without blue apla, with Blue Tracks */}
-        <div className="bg-white dark:bg-[#161824] text-slate-900 dark:text-white rounded-2xl shadow-xl border border-slate-200 dark:border-white/10 p-4 mb-8 transition-colors">
+        <div
+          data-testid="timeline-controls-section"
+          className="bg-white dark:bg-[#161824] text-slate-900 dark:text-white rounded-2xl shadow-xl border border-slate-200 dark:border-white/10 p-4 mb-8 transition-colors"
+        >
           <div className="flex items-center justify-between">
             <div className="flex items-start space-x-4 flex-grow">
               <button
@@ -2179,6 +2122,54 @@ const VideoComparison: React.FC<VideoComparisonProps> = ({ job, onJobReanalyzed,
               </button>
             </div>
           </div>
+
+          {/* Single Mode Arrow Step Selector & Frame Counter */}
+          {viewMode !== "split" && (
+            <div
+              data-testid="timeline-step-bar"
+              className="flex items-center justify-center flex-wrap gap-2 mt-4 pt-3 border-t border-slate-100 dark:border-white/5"
+            >
+              <div
+                data-testid="timeline-arrow-step-controls"
+                className="inline-flex items-center rounded-xl bg-slate-100 dark:bg-[#12131c] p-1 border border-slate-200 dark:border-white/10 gap-0.5"
+              >
+                {(
+                  [
+                    { mode: "1f", label: "1f", title: t.arrowStep1fTitle },
+                    { mode: "5f", label: "5f", title: t.arrowStep5fTitle },
+                    { mode: "1s", label: "1s", title: t.arrowStep1sTitle },
+                  ] as const
+                ).map(({ mode, label, title }) => {
+                  const isActive = arrowStepMode === mode;
+                  return (
+                    <button
+                      key={mode}
+                      type="button"
+                      data-testid={`arrow-step-${mode}`}
+                      aria-pressed={isActive}
+                      onClick={() => setArrowStepMode(mode)}
+                      title={title}
+                      className={`px-2.5 py-0.5 rounded-lg text-[11px] font-black font-mono transition-colors ${
+                        isActive
+                          ? "bg-indigo-600 text-white shadow-sm dark:bg-cyan-500 dark:text-slate-950"
+                          : "text-slate-700 dark:text-slate-300 hover:bg-white dark:hover:bg-slate-800"
+                      }`}
+                    >
+                      {label}
+                    </button>
+                  );
+                })}
+              </div>
+
+              <span
+                data-testid="single-frame-counter"
+                title={t.frameCounterTitle}
+                className="inline-flex items-center px-2.5 py-1 rounded-xl bg-slate-100 dark:bg-[#12131c] border border-slate-200 dark:border-white/10 text-[11px] font-mono font-bold text-indigo-700 dark:text-cyan-300 tabular-nums"
+              >
+                {`${formatPreciseTimelineClock(currentTime)} • ${t.frameAbbrev} ${currentFrameNumber} @ ${formatFpsDisplay(effectiveFps)} fps`}
+              </span>
+            </div>
+          )}
 
           {/* Timeline Legend */}
           <div className="flex items-center justify-center gap-6 text-xs text-slate-500 dark:text-slate-400 mt-4 pt-3 border-t border-slate-100 dark:border-white/5">
