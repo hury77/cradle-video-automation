@@ -1008,6 +1008,10 @@ class ComparisonService:
 
         except Exception as e:
             logger.error(f"❌ Comparison job {job_id} failed: {str(e)}")
+            try:
+                db.rollback()
+            except Exception:
+                pass
             
             # Update job status to failed
             job = db.query(ComparisonJob).filter(ComparisonJob.id == job_id).first()
@@ -1326,7 +1330,7 @@ class ComparisonService:
         }
         
         if audio_res and isinstance(audio_res, dict):
-            metrics["audio_similarity"] = float(audio_res.get("similarity_score", 0.0))
+            metrics["audio_similarity"] = float(audio_res.get("similarity_score") or 0.0)
             
             # Prune massive float arrays from audio_analysis_data to align with SOUL.md
             stt = audio_res.get("speech_to_text", {})
@@ -1826,7 +1830,11 @@ class ComparisonService:
                 stt = audio_data.get("speech_to_text", {})
 
                 snapshot["audio"] = {
-                    "similarity": round(float(audio_res_db.similarity_score), 4),
+                    "similarity": (
+                        round(float(audio_res_db.similarity_score), 4)
+                        if audio_res_db.similarity_score is not None
+                        else None
+                    ),
                     "lufs_acceptance": loudness.get("acceptance", {}).get("integrated_lufs"),
                     "lufs_emission": loudness.get("emission", {}).get("integrated_lufs"),
                     "lufs_difference": loudness_comp.get("lufs_difference"),

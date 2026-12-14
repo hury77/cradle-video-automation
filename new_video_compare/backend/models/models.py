@@ -396,7 +396,8 @@ class VideoComparisonResult(Base):
     job = relationship("ComparisonJob", back_populates="video_result")
 
     def __repr__(self):
-        return f"<VideoComparisonResult(job_id={self.job_id}, similarity={self.similarity_score:.3f})>"
+        sim_str = f"{self.similarity_score:.3f}" if self.similarity_score is not None else "None"
+        return f"<VideoComparisonResult(job_id={self.job_id}, similarity={sim_str})>"
 
 
 class AudioComparisonResult(Base):
@@ -455,7 +456,8 @@ class AudioComparisonResult(Base):
     job = relationship("ComparisonJob", back_populates="audio_result")
 
     def __repr__(self):
-        return f"<AudioComparisonResult(job_id={self.job_id}, similarity={self.similarity_score:.3f})>"
+        sim_str = f"{self.similarity_score:.3f}" if self.similarity_score is not None else "None"
+        return f"<AudioComparisonResult(job_id={self.job_id}, similarity={sim_str})>"
 
 
 class DifferenceTimestamp(Base):

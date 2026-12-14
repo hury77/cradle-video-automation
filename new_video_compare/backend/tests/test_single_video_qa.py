@@ -361,3 +361,173 @@ def test_single_video_pipeline_runs_spec_qa_and_loudness_without_frame_diff(
             assert payload["audio_result"]["emission_true_peak"] == -1.1
     finally:
         app.dependency_overrides.pop(get_db, None)
+
+
+def test_single_video_pipeline_migrates_legacy_not_null_audio_similarity_and_saves_results(
+    tmp_path, monkeypatch
+):
+    from sqlalchemy import inspect, text
+    from main import ensure_audio_comparison_results_nullable
+    from models.schemas.results import AudioComparisonResultResponse
+
+    db_path = tmp_path / "legacy_live_schema.db"
+    test_engine = create_engine(f"sqlite:///{db_path}")
+    Base.metadata.create_all(bind=test_engine)
+
+    # Simulate legacy LIVE SQLite table where audio_comparison_results.similarity_score was NOT NULL
+    with test_engine.begin() as conn:
+        conn.execute(text("DROP TABLE audio_comparison_results"))
+        conn.execute(
+            text(
+                """
+                CREATE TABLE audio_comparison_results (
+                    id INTEGER NOT NULL,
+                    job_id INTEGER NOT NULL,
+                    similarity_score FLOAT NOT NULL,
+                    sync_offset_ms FLOAT,
+                    sample_rate INTEGER,
+                    channels INTEGER,
+                    duration_seconds FLOAT,
+                    rms_difference FLOAT,
+                    peak_difference FLOAT,
+                    spectral_similarity FLOAT,
+                    mfcc_similarity FLOAT,
+                    cross_correlation FLOAT,
+                    lufs_difference FLOAT,
+                    lra_difference FLOAT,
+                    processing_time_seconds FLOAT,
+                    algorithm_used VARCHAR(100),
+                    window_size_ms INTEGER,
+                    audio_analysis_data JSON,
+                    created_at DATETIME,
+                    PRIMARY KEY (id),
+                    FOREIGN KEY(job_id) REFERENCES comparison_jobs (id)
+                )
+                """
+            )
+        )
+        conn.execute(
+            text(
+                "CREATE INDEX ix_audio_comparison_results_id ON audio_comparison_results (id)"
+            )
+        )
+        conn.execute(
+            text(
+                "CREATE UNIQUE INDEX ix_audio_comparison_results_job_id ON audio_comparison_results (job_id)"
+            )
+        )
+
+    # Verify NOT NULL is present before migration
+    cols_before = {
+        c["name"]: c for c in inspect(test_engine).get_columns("audio_comparison_results")
+    }
+    assert cols_before["similarity_score"]["nullable"] is False
+
+    # Run idempotent startup migration (and verify second call is a safe no-op)
+    ensure_audio_comparison_results_nullable(test_engine)
+    ensure_audio_comparison_results_nullable(test_engine)
+
+    cols_after = {
+        c["name"]: c for c in inspect(test_engine).get_columns("audio_comparison_results")
+    }
+    assert cols_after["similarity_score"]["nullable"] is True
+
+    TestSession = sessionmaker(bind=test_engine)
+    media_path = tmp_path / "tiktok_single.mp4"
+    media_path.write_bytes(b"\x00\x00\x00\x18ftypmp42fakevideo")
+
+    with TestSession() as db:
+        emi_file = File(
+            filename="tiktok_single.mp4",
+            original_name="tiktok_single.mp4",
+            file_path=str(media_path),
+            file_type=FileType.EMISSION,
+            file_format=FileFormat.MP4,
+            file_size=media_path.stat().st_size,
+            duration=6.0,
+            width=1080,
+            height=1920,
+            fps=25.0,
+            codec="h264",
+            audio_channels=2,
+            audio_sample_rate=48000,
+        )
+        db.add(emi_file)
+        db.flush()
+
+        job = ComparisonJob(
+            job_name="Legacy DB Single QA Test",
+            acceptance_file_id=emi_file.id,
+            emission_file_id=emi_file.id,
+            comparison_type=ComparisonType.SINGLE_QA,
+            sensitivity_level=SensitivityLevel.MEDIUM,
+            status=JobStatus.PENDING,
+            cradle_id="1644336",
+            publisher="TikTok",
+            processing_config={
+                "job_mode": "single",
+                "spec_profile_id": "tiktok.infeed.9x16",
+                "spec_auto_detected": False,
+                "expected_duration_s": 6.0,
+            },
+        )
+        db.add(job)
+        db.commit()
+        job_id = job.id
+
+    monkeypatch.setattr("services.comparison_service.SessionLocal", TestSession)
+
+    fake_spec_report = {
+        "verdict": "PASS",
+        "status_label": "ZGODNY ZE SPECYFIKACJĄ",
+        "summary": "Spec OK",
+        "profile_id": "tiktok.infeed.9x16",
+        "flags": [],
+        "failed_items": [],
+        "review_items": [],
+        "passed_items": [{"rule_id": "video.resolution", "status": "PASS"}],
+        "info_items": [],
+    }
+
+    with patch(
+        "services.utils.ffmpeg_utils.FFmpegUtils._validate_ffmpeg",
+        return_value=None,
+    ):
+        service = ComparisonService(temp_dir=str(tmp_path))
+
+    with patch(
+        "services.spec_qa_service.evaluate_emission_file",
+        return_value=fake_spec_report,
+    ), patch(
+        "services.audio_service.get_audio_stream_count",
+        return_value=1,
+    ), patch(
+        "services.audio_service.measure_loudness",
+        return_value={
+            "integrated_lufs": -15.6,
+            "true_peak_db": -5.3,
+            "duration_seconds": 6.0,
+            "sample_rate": 48000,
+        },
+    ):
+        res = service.process_job(job_id)
+
+    assert res["success"] is True
+    assert res["job_mode"] == "single"
+
+    with TestSession() as db:
+        saved_job = db.query(ComparisonJob).filter(ComparisonJob.id == job_id).first()
+        assert saved_job.status == JobStatus.COMPLETED
+        assert saved_job.error_message is None
+        assert saved_job.spec_qa_report["verdict"] == "PASS"
+
+        aud_res = (
+            db.query(AudioComparisonResult)
+            .filter(AudioComparisonResult.job_id == job_id)
+            .first()
+        )
+        assert aud_res is not None
+        assert aud_res.similarity_score is None
+        assert "similarity=None" in repr(aud_res)
+        validated = AudioComparisonResultResponse.model_validate(aud_res)
+        assert validated.similarity_score is None

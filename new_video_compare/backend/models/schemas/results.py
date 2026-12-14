@@ -154,8 +154,8 @@ class VideoComparisonResultResponse(VideoComparisonResultBase):
 class AudioComparisonResultBase(BaseModel):
     """Base schema for audio comparison results"""
 
-    similarity_score: float = Field(
-        ..., ge=0.0, le=1.0, description="Audio similarity score (0-1)"
+    similarity_score: Optional[float] = Field(
+        None, ge=0.0, le=1.0, description="Audio similarity score (0-1)"
     )
     sync_offset_ms: Optional[float] = Field(
         None, description="Audio sync offset in milliseconds"

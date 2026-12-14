@@ -212,6 +212,91 @@ def ensure_spec_qa_column(db_engine=None) -> None:
         logger.warning(f"⚠️ Could not verify/add spec_qa_report column: {exc}")
 
 
+def ensure_audio_comparison_results_nullable(db_engine=None) -> None:
+    """Idempotently migrate audio_comparison_results.similarity_score to nullable in SQLite."""
+    from sqlalchemy import inspect, text
+    from models.database import engine as default_engine
+
+    target_engine = db_engine or default_engine
+    if target_engine.dialect.name != "sqlite":
+        return
+
+    try:
+        inspector = inspect(target_engine)
+        if not inspector.has_table("audio_comparison_results"):
+            return
+
+        columns = {col["name"]: col for col in inspector.get_columns("audio_comparison_results")}
+        sim_col = columns.get("similarity_score")
+        if not sim_col or sim_col.get("nullable", True):
+            return
+
+        cols_csv = (
+            "id, job_id, similarity_score, sync_offset_ms, sample_rate, channels, "
+            "duration_seconds, rms_difference, peak_difference, spectral_similarity, "
+            "mfcc_similarity, cross_correlation, lufs_difference, lra_difference, "
+            "processing_time_seconds, algorithm_used, window_size_ms, "
+            "audio_analysis_data, created_at"
+        )
+        with target_engine.begin() as conn:
+            conn.execute(text("PRAGMA foreign_keys=OFF"))
+            conn.execute(
+                text(
+                    """
+                    CREATE TABLE audio_comparison_results_new (
+                        id INTEGER NOT NULL,
+                        job_id INTEGER NOT NULL,
+                        similarity_score FLOAT,
+                        sync_offset_ms FLOAT,
+                        sample_rate INTEGER,
+                        channels INTEGER,
+                        duration_seconds FLOAT,
+                        rms_difference FLOAT,
+                        peak_difference FLOAT,
+                        spectral_similarity FLOAT,
+                        mfcc_similarity FLOAT,
+                        cross_correlation FLOAT,
+                        lufs_difference FLOAT,
+                        lra_difference FLOAT,
+                        processing_time_seconds FLOAT,
+                        algorithm_used VARCHAR(100),
+                        window_size_ms INTEGER,
+                        audio_analysis_data JSON,
+                        created_at DATETIME,
+                        PRIMARY KEY (id),
+                        FOREIGN KEY(job_id) REFERENCES comparison_jobs (id)
+                    )
+                    """
+                )
+            )
+            conn.execute(
+                text(
+                    f"INSERT INTO audio_comparison_results_new ({cols_csv}) "
+                    f"SELECT {cols_csv} FROM audio_comparison_results"
+                )
+            )
+            conn.execute(text("DROP TABLE audio_comparison_results"))
+            conn.execute(
+                text("ALTER TABLE audio_comparison_results_new RENAME TO audio_comparison_results")
+            )
+            conn.execute(
+                text(
+                    "CREATE INDEX IF NOT EXISTS ix_audio_comparison_results_id "
+                    "ON audio_comparison_results (id)"
+                )
+            )
+            conn.execute(
+                text(
+                    "CREATE UNIQUE INDEX IF NOT EXISTS ix_audio_comparison_results_job_id "
+                    "ON audio_comparison_results (job_id)"
+                )
+            )
+            conn.execute(text("PRAGMA foreign_keys=ON"))
+        logger.info("✅ Migrated audio_comparison_results.similarity_score to nullable.")
+    except Exception as exc:
+        logger.warning(f"⚠️ Could not migrate audio_comparison_results.similarity_score: {exc}")
+
+
 def ensure_publisher_schema(db_engine=None, db_session_factory=None, profiles_dir=None):
     """Idempotently ensure publisher columns/table and backfill historical publishers."""
     from services.publisher_service import ensure_publisher_schema as _ensure_pub
@@ -228,6 +313,7 @@ async def lifespan(app: FastAPI):
     logger.info("Uruchomienie aplikacji - system WebSocket zainicjalizowany")
     verify_git_hooks()
     ensure_spec_qa_column()
+    ensure_audio_comparison_results_nullable()
     ensure_publisher_schema()
     try:
         recover_interrupted_jobs()
