@@ -7,6 +7,7 @@ from fastapi import APIRouter, Depends, HTTPException, BackgroundTasks, Form
 from sqlalchemy.orm import Session, joinedload
 from typing import List, Optional
 import logging
+import re
 from datetime import datetime, timezone
 
 # Import dependencies
@@ -48,6 +49,51 @@ router = APIRouter(prefix="/compare", tags=["Comparison"])
 # =============================================================================
 # UTILITY FUNCTIONS
 # =============================================================================
+
+
+def get_job_mode(job: ComparisonJobModel) -> str:
+    """Return 'single' for Single Video QA jobs, otherwise 'pair'."""
+    if getattr(job, "comparison_type", None) == ComparisonType.SINGLE_QA:
+        return "single"
+    cfg = getattr(job, "processing_config", None)
+    if isinstance(cfg, dict) and cfg.get("job_mode") == "single":
+        return "single"
+    return "pair"
+
+
+def validate_single_file_for_qa(emission_file: Optional[FileModel]) -> None:
+    """Validate that the single video file exists in DB and on disk."""
+    if not emission_file:
+        raise HTTPException(status_code=404, detail="Emission file not found")
+
+    if not Path(emission_file.file_path).exists():
+        raise HTTPException(
+            status_code=400,
+            detail=f"Emission file not found on disk: {emission_file.filename}",
+        )
+
+
+def _infer_cradle_id_from_filename(filename: Optional[str]) -> Optional[str]:
+    """Extract leading numeric Cradle ID prefix (5-12 digits) from filename stem if present."""
+    if not filename:
+        return None
+    stem = Path(filename).stem
+    match = re.match(r"^(\d{5,12})(?:[\s_\-\.]|$)", stem)
+    return match.group(1) if match else None
+
+
+def _infer_client_from_filename(filename: Optional[str]) -> Optional[str]:
+    """Extract client/brand token from Cradle/Stellantis naming (e.g. _PRCitroen_) if present."""
+    if not filename:
+        return None
+    stem = Path(filename).stem
+    match = re.search(r"(?:^|_)PR([A-Za-z0-9][A-Za-z0-9\-]{1,40})(?:_|\.|$)", stem)
+    if not match:
+        return None
+    candidate = match.group(1).strip()
+    if candidate.lower() in {"none", "null", "na", "n-a"}:
+        return None
+    return candidate
 
 
 def validate_files_for_comparison(
@@ -138,11 +184,11 @@ async def create_comparison_job(
     - **cradle_id**: Optional Cradle ID for integration
     """
     try:
-        # Get files from database
-        acceptance_file = (
-            db.query(FileModel)
-            .filter(FileModel.id == job_data.acceptance_file_id)
-            .first()
+        cfg_in = job_data.processing_config if isinstance(job_data.processing_config, dict) else {}
+        is_single_mode = (
+            job_data.job_mode == "single"
+            or job_data.comparison_type == ComparisonTypeEnum.SINGLE_QA
+            or cfg_in.get("job_mode") == "single"
         )
 
         emission_file = (
@@ -151,19 +197,42 @@ async def create_comparison_job(
             .first()
         )
 
-        # Validate files
-        validate_files_for_comparison(acceptance_file, emission_file)
+        if is_single_mode:
+            validate_single_file_for_qa(emission_file)
+            acceptance_file = emission_file
+            effective_acceptance_file_id = emission_file.id
+            effective_comparison_type = ComparisonType.SINGLE_QA
+        else:
+            acceptance_file = (
+                db.query(FileModel)
+                .filter(FileModel.id == job_data.acceptance_file_id)
+                .first()
+            )
+            validate_files_for_comparison(acceptance_file, emission_file)
+            effective_acceptance_file_id = job_data.acceptance_file_id
+            effective_comparison_type = ComparisonType(job_data.comparison_type.value)
 
-        # Create comparison job
         # Convert sensitivity level from value (e.g. "medium") to enum member
         sensitivity_value = job_data.sensitivity_level.value.upper()  # "medium" -> "MEDIUM"
         sensitivity_enum = SensitivityLevel[sensitivity_value]  # Get by name
-        
+
         # Prepare processing config with deterministic spec QA auto-detection
         proc_config = dict(job_data.processing_config or {})
+        if is_single_mode:
+            proc_config["job_mode"] = "single"
+
         cradle_meta = proc_config.get("cradle_spec_metadata")
         if not isinstance(cradle_meta, dict):
             cradle_meta = None
+
+        infer_meta = dict(cradle_meta) if isinstance(cradle_meta, dict) else {}
+        if job_data.publisher and not infer_meta.get("publisher_title"):
+            infer_meta["publisher_title"] = job_data.publisher.strip()
+        if job_data.publisher_format and not infer_meta.get("publisher_format_name"):
+            infer_meta["publisher_format_name"] = job_data.publisher_format.strip()
+        effective_infer_meta = infer_meta if infer_meta else cradle_meta
+
+        raw_orig_name = emission_file.original_name or emission_file.filename
         raw_profile = (job_data.spec_profile_id or "").strip()
         if raw_profile.lower() == "none":
             proc_config.pop("spec_profile_id", None)
@@ -175,12 +244,12 @@ async def create_comparison_job(
             from services.spec_qa_service import explain_spec_skip_reason, infer_spec_params
 
             inferred_profile, inferred_duration = infer_spec_params(
-                emission_file.original_name or emission_file.filename,
+                raw_orig_name,
                 emission_file.width,
                 emission_file.height,
                 emission_file.file_format,
                 emission_file.codec,
-                cradle_meta=cradle_meta,
+                cradle_meta=effective_infer_meta,
             )
             if not raw_profile or raw_profile.lower() == "auto":
                 if inferred_profile:
@@ -191,12 +260,12 @@ async def create_comparison_job(
                     proc_config.pop("spec_profile_id", None)
                     proc_config["spec_auto_detected"] = False
                     proc_config["spec_qa_skip_reason"] = explain_spec_skip_reason(
-                        emission_file.original_name or emission_file.filename,
+                        raw_orig_name,
                         emission_file.width,
                         emission_file.height,
                         emission_file.file_format,
                         emission_file.codec,
-                        cradle_meta=cradle_meta,
+                        cradle_meta=effective_infer_meta,
                     )
             else:
                 proc_config["spec_profile_id"] = raw_profile
@@ -216,16 +285,33 @@ async def create_comparison_job(
             processing_config=proc_config,
         )
 
+        effective_job_name = (job_data.job_name or "").strip() or Path(raw_orig_name).stem
+        effective_cradle_id = (job_data.cradle_id or "").strip() or None
+        if not effective_cradle_id and is_single_mode:
+            effective_cradle_id = (
+                (emission_file.cradle_id or "").strip()
+                or _infer_cradle_id_from_filename(raw_orig_name)
+                or None
+            )
+
+        effective_client_name = (job_data.client_name or "").strip() or None
+        if not effective_client_name and is_single_mode:
+            meta_client = (cradle_meta or {}).get("client_name") if isinstance(cradle_meta, dict) else None
+            effective_client_name = (
+                (meta_client.strip() if isinstance(meta_client, str) and meta_client.strip() else None)
+                or _infer_client_from_filename(raw_orig_name)
+            )
+
         comparison_job = ComparisonJobModel(
-            job_name=job_data.job_name,
+            job_name=effective_job_name,
             job_description=job_data.job_description,
-            acceptance_file_id=job_data.acceptance_file_id,
-            emission_file_id=job_data.emission_file_id,
-            comparison_type=ComparisonType(job_data.comparison_type.value),
+            acceptance_file_id=effective_acceptance_file_id,
+            emission_file_id=emission_file.id,
+            comparison_type=effective_comparison_type,
             sensitivity_level=sensitivity_enum,
             processing_config=proc_config,
-            cradle_id=job_data.cradle_id,
-            client_name=job_data.client_name,
+            cradle_id=effective_cradle_id,
+            client_name=effective_client_name,
             publisher=pub_val,
             publisher_format=pub_fmt_val,
             created_by=job_data.created_by,
@@ -685,30 +771,44 @@ async def get_comparison_results(
     publisher_val = raw_pub.strip() if isinstance(raw_pub, str) and raw_pub.strip() else None
     publisher_fmt_val = raw_pub_fmt.strip() if isinstance(raw_pub_fmt, str) and raw_pub_fmt.strip() else None
 
+    job_mode = get_job_mode(job)
+
     # Build response
     response = {
         "job_id": job_id,
         "job_name": job.job_name,
+        "job_mode": job_mode,
+        "comparison_type": job.comparison_type.value if job.comparison_type else None,
         "status": job.status.value,
         "completed_at": job.completed_at.isoformat() if job.completed_at else None,
+        "cradle_id": job.cradle_id,
+        "client_name": job.client_name,
         "publisher": publisher_val,
         "publisher_format": publisher_fmt_val,
-        "acceptance_file": {
-            "id": job.acceptance_file.id,
-            "filename": job.acceptance_file.filename,
-            "duration": job.acceptance_file.duration,
-            "width": job.acceptance_file.width,
-            "height": job.acceptance_file.height,
-            "fps": job.acceptance_file.fps,
-        },
-        "emission_file": {
-            "id": job.emission_file.id,
-            "filename": job.emission_file.filename,
-            "duration": job.emission_file.duration,
-            "width": job.emission_file.width,
-            "height": job.emission_file.height,
-            "fps": job.emission_file.fps,
-        },
+        "acceptance_file": (
+            {
+                "id": job.acceptance_file.id,
+                "filename": job.acceptance_file.filename,
+                "duration": job.acceptance_file.duration,
+                "width": job.acceptance_file.width,
+                "height": job.acceptance_file.height,
+                "fps": job.acceptance_file.fps,
+            }
+            if job.acceptance_file
+            else None
+        ),
+        "emission_file": (
+            {
+                "id": job.emission_file.id,
+                "filename": job.emission_file.filename,
+                "duration": job.emission_file.duration,
+                "width": job.emission_file.width,
+                "height": job.emission_file.height,
+                "fps": job.emission_file.fps,
+            }
+            if job.emission_file
+            else None
+        ),
         "overall_result": None,
         "video_result": None,
         "audio_result": None,
@@ -751,12 +851,17 @@ async def get_comparison_results(
     
     # Add audio result if exists
     if audio_result:
+        audio_analysis = audio_result.audio_analysis_data if isinstance(audio_result.audio_analysis_data, dict) else {}
         response["audio_result"] = {
             "similarity_score": audio_result.similarity_score,
             "spectral_similarity": audio_result.spectral_similarity,
             "mfcc_similarity": audio_result.mfcc_similarity,
             "cross_correlation": audio_result.cross_correlation,
             "sync_offset_ms": audio_result.sync_offset_ms,
+            "lufs_difference": audio_result.lufs_difference,
+            "emission_lufs": audio_analysis.get("emission_lufs"),
+            "emission_true_peak": audio_analysis.get("emission_true_peak"),
+            "acceptance_lufs": audio_analysis.get("acceptance_lufs"),
         }
     
     # Add differences
@@ -807,16 +912,21 @@ async def reanalyze_job(
     if not new_sensitivity:
         raise HTTPException(status_code=400, detail=f"Invalid sensitivity level: {sensitivity_level}")
         
-    # Determine comparison type
+    # Determine comparison type & preserve single video QA mode
+    orig_job_mode = get_job_mode(original_job)
     new_comparison_type = original_job.comparison_type
     if comparison_type:
         try:
             new_comparison_type = ComparisonType(comparison_type.lower())
         except ValueError:
              raise HTTPException(status_code=400, detail=f"Invalid comparison type: {comparison_type}")
+    if orig_job_mode == "single" or new_comparison_type == ComparisonType.SINGLE_QA:
+        new_comparison_type = ComparisonType.SINGLE_QA
 
     # Refresh spec_profile_id via infer_spec_params if not manually forced by user
     proc_config = dict(original_job.processing_config or {})
+    if new_comparison_type == ComparisonType.SINGLE_QA:
+        proc_config["job_mode"] = "single"
     if proc_config.get("spec_auto_detected") is not False:
         emission_file = (
             db.query(FileModel)
@@ -901,6 +1011,7 @@ async def reanalyze_job(
         "original_job_id": job_id,
         "new_job_id": new_job.id,
         "sensitivity_level": sensitivity_level,
+        "job_mode": get_job_mode(new_job),
     }
 
 
@@ -939,8 +1050,16 @@ async def retry_comparison_job(
         raise HTTPException(status_code=404, detail="Job not found")
     
     # Check if files still exist
+    job_mode = get_job_mode(job)
     try:
-        validate_files_for_comparison(job.acceptance_file, job.emission_file)
+        if job_mode == "single":
+            validate_single_file_for_qa(job.emission_file)
+            proc_cfg = dict(job.processing_config or {})
+            proc_cfg["job_mode"] = "single"
+            job.processing_config = proc_cfg
+            job.comparison_type = ComparisonType.SINGLE_QA
+        else:
+            validate_files_for_comparison(job.acceptance_file, job.emission_file)
     except HTTPException as e:
         raise HTTPException(status_code=400, detail=f"Cannot retry job (files missing): {e.detail}")
 

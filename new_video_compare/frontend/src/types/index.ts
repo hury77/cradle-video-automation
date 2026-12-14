@@ -13,13 +13,14 @@ export interface FileInfo {
 export interface ComparisonJob {
   id: number;
   job_name: string;
+  job_mode?: "pair" | "single";
   cradle_id: string;
   client_name?: string;
   acceptance_file_id: number;
   emission_file_id: number;
   acceptance_file?: FileInfo;
   emission_file?: FileInfo;
-  comparison_type?: "video_only" | "audio_only" | "full" | "automation" | "vo_transcript";
+  comparison_type?: "video_only" | "audio_only" | "full" | "automation" | "vo_transcript" | "single_qa";
   sensitivity_level?: "low" | "medium" | "high" | "automation";
   status: "pending" | "processing" | "completed" | "failed" | "cancelled";
   created_at: string;

@@ -391,25 +391,64 @@ class CompareAPI {
 
   async createJob(
     jobName: string,
-    acceptanceFileId: number,
+    acceptanceFileId: number | null,
     emissionFileId: number,
-    comparisonType: string = "full"
+    comparisonType: string = "full",
+    options?: {
+      jobMode?: "pair" | "single";
+      sensitivityLevel?: string;
+      specProfileId?: string;
+      expectedDurationS?: number;
+      publisher?: string;
+      clientName?: string;
+      cradleId?: string;
+    }
   ): Promise<ComparisonJob> {
+    const isSingle = options?.jobMode === "single" || comparisonType === "single_qa";
+    const payload: Record<string, any> = {
+      job_name: jobName,
+      job_mode: isSingle ? "single" : "pair",
+      emission_file_id: emissionFileId,
+      comparison_type: isSingle ? "single_qa" : comparisonType,
+    };
+    if (!isSingle && acceptanceFileId !== null) {
+      payload.acceptance_file_id = acceptanceFileId;
+    }
+    if (options?.sensitivityLevel) {
+      payload.sensitivity_level = options.sensitivityLevel;
+    }
+    if (options?.specProfileId) {
+      payload.spec_profile_id = options.specProfileId;
+    }
+    if (options?.expectedDurationS !== undefined && options.expectedDurationS > 0) {
+      payload.expected_duration_s = options.expectedDurationS;
+    }
+    if (options?.publisher?.trim()) {
+      payload.publisher = options.publisher.trim();
+    }
+    if (options?.clientName?.trim()) {
+      payload.client_name = options.clientName.trim();
+    }
+    if (options?.cradleId?.trim()) {
+      payload.cradle_id = options.cradleId.trim();
+    }
+
     const response = await fetch(`${API_BASE_URL}/compare/`, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
       },
-      body: JSON.stringify({
-        job_name: jobName,
-        acceptance_file_id: acceptanceFileId,
-        emission_file_id: emissionFileId,
-        comparison_type: comparisonType,
-      }),
+      body: JSON.stringify(payload),
     });
 
     if (!response.ok) {
-      throw new Error("Failed to create job");
+      const errorData = await response.json().catch(() => null);
+      const errorDetail = errorData?.detail || response.statusText;
+      throw new Error(
+        typeof errorDetail === "string"
+          ? errorDetail
+          : `Failed to create job: ${JSON.stringify(errorDetail)}`
+      );
     }
     return response.json();
   }

@@ -39,6 +39,21 @@ class ComparisonTypeEnum(str, Enum):
     FULL = "full"
     AUTOMATION = "automation"
     VO_TRANSCRIPT = "vo_transcript"
+    SINGLE_QA = "single_qa"
+
+
+# Convenient alias within schemas.enums without polluting wildcard imports
+ComparisonType = ComparisonTypeEnum
+
+__all__ = [
+    "FileTypeEnum",
+    "FileFormatEnum",
+    "JobStatusEnum",
+    "ComparisonTypeEnum",
+    "SensitivityLevel",
+    "DecisionVerdictEnum",
+    "HallucinationMatchTypeEnum",
+]
 
 
 class SensitivityLevel(str, Enum):

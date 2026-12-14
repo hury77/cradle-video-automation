@@ -114,6 +114,8 @@ interface VideoComparisonProps {
 interface ApiResults {
   job_id: number;
   job_name: string;
+  job_mode?: "pair" | "single";
+  comparison_type?: string | null;
   status: string;
   publisher?: string | null;
   publisher_format?: string | null;
@@ -125,6 +127,7 @@ interface ApiResults {
     video_differences_count: number | null;
     audio_differences_count: number | null;
     report_data?: {
+      job_mode?: "pair" | "single";
       video?: {
         diff_frames?: Record<string, string>;
         is_arpp_slate?: boolean;
@@ -152,23 +155,27 @@ interface ApiResults {
         common_texts: string[];
       };
       audio?: {
+        has_audio?: boolean;
+        no_audio_tracks?: boolean;
+        emission_lufs?: number | null;
+        emission_true_peak?: number | null;
         loudness?: {
           acceptance?: {
-            integrated_lufs: number;
-            true_peak_db: number;
-            duration_seconds: number;
-          };
+            integrated_lufs: number | null;
+            true_peak_db: number | null;
+            duration_seconds?: number | null;
+          } | null;
           emission?: {
-            integrated_lufs: number;
-            true_peak_db: number;
-            duration_seconds: number;
-          };
+            integrated_lufs: number | null;
+            true_peak_db: number | null;
+            duration_seconds?: number | null;
+          } | null;
           comparison?: {
-            lufs_difference: number;
-            peak_difference_db: number;
-            is_lufs_match: boolean;
-            is_peak_match: boolean;
-          };
+            lufs_difference: number | null;
+            peak_difference_db: number | null;
+            is_lufs_match: boolean | null;
+            is_peak_match: boolean | null;
+          } | null;
           has_loudness_differences: boolean;
         };
         similarity?: {
@@ -273,8 +280,13 @@ const VideoComparison: React.FC<VideoComparisonProps> = ({ job, onJobReanalyzed,
   const [showHeatmap, setShowHeatmap] = useState(false);
   const [showSafeZones, setShowSafeZones] = useState(false);
 
+  const initialIsSingle =
+    job?.job_mode === "single" || job?.comparison_type === "single_qa";
+
   // Single Mode & Inspection Loupe States
-  const [viewMode, setViewMode] = useState<"split" | "acceptance" | "emission">("split");
+  const [viewMode, setViewMode] = useState<"split" | "acceptance" | "emission">(
+    initialIsSingle ? "emission" : "split"
+  );
   const [arrowStepMode, setArrowStepMode] = useState<"1f" | "5f" | "1s">("1f");
   const [isLoupeActive, setIsLoupeActive] = useState(false);
   const [loupeZoom, setLoupeZoom] = useState<LoupeZoomLevel>(4);
@@ -308,14 +320,43 @@ const VideoComparison: React.FC<VideoComparisonProps> = ({ job, onJobReanalyzed,
   // Sync heatmap with playback
   const [currentDiffImage, setCurrentDiffImage] = useState<string | null>(null);
 
-  const [showResults, setShowResults] = useState(false);
+  const [showResults, setShowResults] = useState<boolean>(initialIsSingle);
   const [loading, setLoading] = useState(true);
   const [results, setResults] = useState<ApiResults | null>(null);
   // Inspector Modal State
   const [reanalyzing, setReanalyzing] = useState(false);
 
+  const isSingleVideoJob =
+    job?.job_mode === "single" ||
+    job?.comparison_type === "single_qa" ||
+    results?.job_mode === "single" ||
+    results?.comparison_type === "single_qa" ||
+    results?.overall_result?.report_data?.job_mode === "single";
+
+  const singleResultsOpenedRef = useRef<boolean>(initialIsSingle);
+  useEffect(() => {
+    if (isSingleVideoJob) {
+      if (viewMode !== "emission") {
+        setViewMode("emission");
+      }
+      if (!singleResultsOpenedRef.current) {
+        singleResultsOpenedRef.current = true;
+        setShowResults(true);
+      }
+    }
+  }, [isSingleVideoJob, viewMode]);
+
   // Calculate ARPP offsets
   const { acceptanceOffset, emissionOffset, displayDuration } = useMemo(() => {
+    if (isSingleVideoJob) {
+      const durEmi = job.emission_file?.duration || 0;
+      return {
+        acceptanceOffset: 0,
+        emissionOffset: 0,
+        displayDuration: duration || durEmi,
+      };
+    }
+
     const reportData = results?.overall_result?.report_data;
     const isArpp = reportData?.video?.is_arpp_slate || false;
 
@@ -349,7 +390,7 @@ const VideoComparison: React.FC<VideoComparisonProps> = ({ job, onJobReanalyzed,
       emissionOffset: emiOffset,
       displayDuration: commercialDuration
     };
-  }, [results, job, duration]);
+  }, [results, job, duration, isSingleVideoJob]);
 
   // Visual waveform alignment transforms for Clock/slate compensation
   const waveformTransforms = useMemo(() => {
@@ -448,8 +489,8 @@ const VideoComparison: React.FC<VideoComparisonProps> = ({ job, onJobReanalyzed,
           }
       };
 
-      // Initialize both waveforms
-      if (waveformRef.current && acceptanceVideoRef.current && acceptanceVideoUrl) {
+      // Initialize waveforms (emission-only in Single Video QA mode)
+      if (!isSingleVideoJob && waveformRef.current && acceptanceVideoRef.current && acceptanceVideoUrl) {
           initWaveSurfer(
               waveformRef.current, acceptanceVideoRef.current, acceptanceVideoUrl,
               { wave: '#93c5fd', progress: '#2563eb' },
@@ -457,9 +498,9 @@ const VideoComparison: React.FC<VideoComparisonProps> = ({ job, onJobReanalyzed,
           ).then(ws => { wavesurferRef.current = ws; });
       }
 
+      let emissionTimer: ReturnType<typeof setTimeout> | null = null;
       if (emissionWaveformRef.current && emissionVideoRef.current && emissionVideoUrl) {
-          // DELAY: Wait 500ms before starting second fetch to reduce concurrent pressure on single-threaded backend
-          setTimeout(() => {
+          const initEmissionWs = () => {
               if (emissionWaveformRef.current && emissionVideoRef.current && emissionVideoUrl) {
                   initWaveSurfer(
                       emissionWaveformRef.current, emissionVideoRef.current, emissionVideoUrl,
@@ -467,10 +508,19 @@ const VideoComparison: React.FC<VideoComparisonProps> = ({ job, onJobReanalyzed,
                       'Emission', setEmissionWaveformError
                   ).then(ws => { emissionWavesurferRef.current = ws; });
               }
-          }, 500);
+          };
+          if (isSingleVideoJob) {
+              initEmissionWs();
+          } else {
+              // DELAY: Wait 500ms before starting second fetch to reduce concurrent pressure on single-threaded backend
+              emissionTimer = setTimeout(initEmissionWs, 500);
+          }
       }
 
       return () => {
+          if (emissionTimer) {
+              clearTimeout(emissionTimer);
+          }
           if (wavesurferRef.current) {
               wavesurferRef.current.destroy();
               wavesurferRef.current = null;
@@ -482,7 +532,7 @@ const VideoComparison: React.FC<VideoComparisonProps> = ({ job, onJobReanalyzed,
           // Cleanup blob URLs to free memory
           blobUrlsToCleanup.forEach(url => URL.revokeObjectURL(url));
       };
-  }, [acceptanceVideoUrl, emissionVideoUrl, showResults]);
+  }, [acceptanceVideoUrl, emissionVideoUrl, showResults, isSingleVideoJob]);
 
   // Re-render WaveSurfer instances when waveform transforms/offsets change (without reloading blobs)
   useEffect(() => {
@@ -631,15 +681,30 @@ const VideoComparison: React.FC<VideoComparisonProps> = ({ job, onJobReanalyzed,
 
   // Setup video event listeners
   useEffect(() => {
-    const videos = [acceptanceVideoRef.current, emissionVideoRef.current];
+    const videos = isSingleVideoJob
+      ? [emissionVideoRef.current]
+      : [acceptanceVideoRef.current, emissionVideoRef.current];
 
     const handleLoadedMetadata = () => {
-      if (acceptanceVideoRef.current) {
+      if (isSingleVideoJob) {
+        if (emissionVideoRef.current && Number.isFinite(emissionVideoRef.current.duration)) {
+          setDuration(emissionVideoRef.current.duration);
+        }
+      } else if (acceptanceVideoRef.current && Number.isFinite(acceptanceVideoRef.current.duration)) {
         setDuration(acceptanceVideoRef.current.duration);
       }
     };
 
     const handleTimeUpdate = () => {
+      if (isSingleVideoJob) {
+        if (emissionVideoRef.current) {
+          const rawTime = Math.max(0, emissionVideoRef.current.currentTime);
+          currentTimeRef.current = rawTime;
+          setCurrentTime(rawTime);
+        }
+        return;
+      }
+
       if (acceptanceVideoRef.current) {
         const rawTime = acceptanceVideoRef.current.currentTime;
         const baseTime = Math.max(0, rawTime - acceptanceOffset);
@@ -656,10 +721,16 @@ const VideoComparison: React.FC<VideoComparisonProps> = ({ job, onJobReanalyzed,
       }
     };
 
+    const handleEnded = () => {
+      isPlayingRef.current = false;
+      setIsPlaying(false);
+    };
+
     videos.forEach((video) => {
       if (video) {
         video.addEventListener("loadedmetadata", handleLoadedMetadata);
         video.addEventListener("timeupdate", handleTimeUpdate);
+        video.addEventListener("ended", handleEnded);
       }
     });
 
@@ -668,13 +739,36 @@ const VideoComparison: React.FC<VideoComparisonProps> = ({ job, onJobReanalyzed,
         if (video) {
           video.removeEventListener("loadedmetadata", handleLoadedMetadata);
           video.removeEventListener("timeupdate", handleTimeUpdate);
+          video.removeEventListener("ended", handleEnded);
         }
       });
     };
-  }, [acceptanceOffset, emissionOffset, isPlaying]);
+  }, [acceptanceOffset, emissionOffset, isPlaying, isSingleVideoJob]);
 
   // Synchronized play/pause
   const togglePlayPause = () => {
+    if (isSingleVideoJob) {
+      const emiVideo = emissionVideoRef.current;
+      if (!emiVideo) return;
+      if (isPlaying) {
+        emiVideo.pause();
+        isPlayingRef.current = false;
+        setIsPlaying(false);
+      } else {
+        setIsLoupeActive(false);
+        setLoupeError(null);
+        const playPromise = emiVideo.play();
+        if (playPromise !== undefined) {
+          playPromise.catch((err: any) => {
+            if (err?.name !== "AbortError") console.error("Play error:", err);
+          });
+        }
+        isPlayingRef.current = true;
+        setIsPlaying(true);
+      }
+      return;
+    }
+
     console.log("Toggle Play/Pause clicked! Is Playing:", isPlaying);
     const videos = [acceptanceVideoRef.current, emissionVideoRef.current];
 
@@ -800,13 +894,17 @@ const VideoComparison: React.FC<VideoComparisonProps> = ({ job, onJobReanalyzed,
 
   const handleViewModeChange = useCallback(
     (nextMode: "split" | "acceptance" | "emission") => {
+      if (isSingleVideoJob) {
+        setViewMode("emission");
+        return;
+      }
       setViewMode(nextMode);
       setLoupeError(null);
       if (nextMode === "split") {
         setIsLoupeActive(false);
       }
     },
-    []
+    [isSingleVideoJob]
   );
 
   const toggleLoupe = useCallback(() => {
@@ -962,19 +1060,19 @@ const VideoComparison: React.FC<VideoComparisonProps> = ({ job, onJobReanalyzed,
 
       if (e.altKey) return;
 
-      if (e.key === "1") {
+      if (e.key === "1" && !isSingleVideoJob) {
         e.preventDefault();
         handleViewModeChange("acceptance");
-      } else if (e.key === "2") {
+      } else if (e.key === "2" && !isSingleVideoJob) {
         e.preventDefault();
         handleViewModeChange("emission");
-      } else if (e.key === "0") {
+      } else if (e.key === "0" && !isSingleVideoJob) {
         e.preventDefault();
         handleViewModeChange("split");
-      } else if ((e.key === "l" || e.key === "L") && viewMode !== "split") {
+      } else if ((e.key === "l" || e.key === "L") && (isSingleVideoJob || viewMode !== "split")) {
         e.preventDefault();
         toggleLoupe();
-      } else if ((e.key === "s" || e.key === "S") && viewMode !== "split" && isLoupeActive) {
+      } else if ((e.key === "s" || e.key === "S") && (isSingleVideoJob || viewMode !== "split") && isLoupeActive) {
         e.preventDefault();
         void handleCaptureCrop();
       } else if (e.key === "Escape") {
@@ -982,7 +1080,7 @@ const VideoComparison: React.FC<VideoComparisonProps> = ({ job, onJobReanalyzed,
           e.preventDefault();
           setIsLoupeActive(false);
           setLoupeError(null);
-        } else if (viewMode !== "split") {
+        } else if (!isSingleVideoJob && viewMode !== "split") {
           e.preventDefault();
           handleViewModeChange("split");
         }
@@ -996,6 +1094,7 @@ const VideoComparison: React.FC<VideoComparisonProps> = ({ job, onJobReanalyzed,
     viewMode,
     arrowStepMode,
     isLoupeActive,
+    isSingleVideoJob,
     handleViewModeChange,
     toggleLoupe,
     handleCaptureCrop,
@@ -1167,6 +1266,22 @@ const VideoComparison: React.FC<VideoComparisonProps> = ({ job, onJobReanalyzed,
   };
 
   const getOverallStatus = (similarity: number) => {
+    if (isSingleVideoJob) {
+      const specVerdict = (results?.spec_qa_report ?? job.spec_qa_report)?.verdict;
+      if (job.status !== "completed") {
+        return { label: t.statusProcessingBadge, color: "text-gray-600", bg: "bg-gray-100", animate: true };
+      }
+      if (specVerdict === "PASS") {
+        return { label: `${t.singleQaBadge} · SPEC PASS`, color: "text-emerald-700", bg: "bg-emerald-100", animate: false };
+      }
+      if (specVerdict === "FAIL") {
+        return { label: `${t.singleQaBadge} · SPEC FAIL`, color: "text-rose-700", bg: "bg-rose-100", animate: false };
+      }
+      if (specVerdict === "REVIEW") {
+        return { label: `${t.singleQaBadge} · SPEC REVIEW`, color: "text-amber-700", bg: "bg-amber-100", animate: false };
+      }
+      return { label: t.singleQaBadge, color: "text-cyan-700", bg: "bg-cyan-100", animate: false };
+    }
     if (similarity >= 0.95)
       return { label: t.statusExcellentMatch, color: "text-green-600", bg: "bg-green-100", animate: false };
     if (similarity >= 0.9)
@@ -1302,7 +1417,7 @@ const VideoComparison: React.FC<VideoComparisonProps> = ({ job, onJobReanalyzed,
               </button>
 
               {/* Inspect Button */}
-              {videoDifferencesFound && (
+              {!isSingleVideoJob && videoDifferencesFound && (
                 <button
                     onClick={() => {
                         setShowInspector(true);
@@ -1360,27 +1475,29 @@ const VideoComparison: React.FC<VideoComparisonProps> = ({ job, onJobReanalyzed,
           </div>
         </div>
 
-        {/* Difference Inspector Modal */}
-        <DifferenceInspector
-            isOpen={showInspector}
-            onClose={() => setShowInspector(false)}
-            differences={videoDiffs}
-            diffFrames={results?.overall_result?.report_data?.video?.diff_frames || {}}
-            videoUrls={{
-                acceptance: acceptanceVideoUrl,
-                emission: emissionVideoUrl
-            }}
-            metadata={{
-                acceptanceName: job.acceptance_file?.original_name || job.acceptance_file?.filename || 'Acceptance',
-                emissionName: job.emission_file?.original_name || job.emission_file?.filename || 'Emission',
-                acceptanceDims: { width: job.acceptance_file?.width || 0, height: job.acceptance_file?.height || 0 },
-                emissionDims: { width: job.emission_file?.width || 0, height: job.emission_file?.height || 0 },
-                acceptanceOffset,
-                emissionOffset
-            }}
-            initialTimestamp={inspectorInitialTimestamp}
-            lang={lang}
-        />
+        {/* Difference Inspector Modal (Pair Comparison Only) */}
+        {!isSingleVideoJob && (
+          <DifferenceInspector
+              isOpen={showInspector}
+              onClose={() => setShowInspector(false)}
+              differences={videoDiffs}
+              diffFrames={results?.overall_result?.report_data?.video?.diff_frames || {}}
+              videoUrls={{
+                  acceptance: acceptanceVideoUrl,
+                  emission: emissionVideoUrl
+              }}
+              metadata={{
+                  acceptanceName: job.acceptance_file?.original_name || job.acceptance_file?.filename || 'Acceptance',
+                  emissionName: job.emission_file?.original_name || job.emission_file?.filename || 'Emission',
+                  acceptanceDims: { width: job.acceptance_file?.width || 0, height: job.acceptance_file?.height || 0 },
+                  emissionDims: { width: job.emission_file?.width || 0, height: job.emission_file?.height || 0 },
+                  acceptanceOffset,
+                  emissionOffset
+              }}
+              initialTimestamp={inspectorInitialTimestamp}
+              lang={lang}
+          />
+        )}
 
         {/* View Mode & Single Inspection Toolbar */}
         <div
@@ -1388,54 +1505,88 @@ const VideoComparison: React.FC<VideoComparisonProps> = ({ job, onJobReanalyzed,
           className="mb-3 bg-white dark:bg-[#161824] rounded-2xl px-4 py-2.5 border border-slate-200 dark:border-white/10 shadow-sm flex flex-wrap items-center justify-between gap-2 print:hidden transition-colors"
         >
           <div className="flex items-center flex-wrap gap-2">
-            <span className="text-[11px] font-extrabold text-slate-500 dark:text-slate-400 uppercase tracking-wider mr-1">
-              {t.viewModeLabel}:
-            </span>
-            <div className="inline-flex rounded-xl bg-slate-100 dark:bg-[#12131c] p-1 border border-slate-200 dark:border-white/10">
-              <button
-                type="button"
-                data-testid="view-mode-split"
-                onClick={() => handleViewModeChange("split")}
-                title={t.switchToSplitView}
-                className={`px-3 py-1 rounded-lg text-xs font-black transition-all ${
-                  viewMode === "split"
-                    ? "bg-indigo-600 text-white shadow-sm"
-                    : "text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white"
-                }`}
-              >
-                {t.viewModeSplit}
-              </button>
-              <button
-                type="button"
-                data-testid="view-mode-acceptance"
-                onClick={() => handleViewModeChange("acceptance")}
-                title={t.switchToSingleAcceptance}
-                className={`px-3 py-1 rounded-lg text-xs font-black transition-all ${
-                  viewMode === "acceptance"
-                    ? "bg-indigo-600 text-white shadow-sm"
-                    : "text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white"
-                }`}
-              >
-                {t.viewModeAcceptance}
-              </button>
-              <button
-                type="button"
-                data-testid="view-mode-emission"
-                onClick={() => handleViewModeChange("emission")}
-                title={t.switchToSingleEmission}
-                className={`px-3 py-1 rounded-lg text-xs font-black transition-all ${
-                  viewMode === "emission"
-                    ? "bg-indigo-600 text-white shadow-sm"
-                    : "text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white"
-                }`}
-              >
-                {t.viewModeEmission}
-              </button>
-            </div>
+            {isSingleVideoJob ? (
+              <div className="flex items-center gap-2">
+                <span
+                  data-testid="single-qa-toolbar-badge"
+                  className="inline-flex items-center px-2.5 py-1 rounded-lg text-xs font-black uppercase tracking-wider bg-cyan-50 dark:bg-cyan-500/15 text-cyan-700 dark:text-cyan-300 border border-cyan-200 dark:border-cyan-500/30"
+                >
+                  {t.singleQaBadge}
+                </span>
+                <span className="text-xs font-bold text-slate-600 dark:text-slate-300">
+                  {t.modeSingleVideoQa}
+                </span>
+              </div>
+            ) : (
+              <>
+                <span className="text-[11px] font-extrabold text-slate-500 dark:text-slate-400 uppercase tracking-wider mr-1">
+                  {t.viewModeLabel}:
+                </span>
+                <div className="inline-flex rounded-xl bg-slate-100 dark:bg-[#12131c] p-1 border border-slate-200 dark:border-white/10">
+                  <button
+                    type="button"
+                    data-testid="view-mode-split"
+                    onClick={() => handleViewModeChange("split")}
+                    title={t.switchToSplitView}
+                    className={`px-3 py-1 rounded-lg text-xs font-black transition-all ${
+                      viewMode === "split"
+                        ? "bg-indigo-600 text-white shadow-sm"
+                        : "text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white"
+                    }`}
+                  >
+                    {t.viewModeSplit}
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="view-mode-acceptance"
+                    onClick={() => handleViewModeChange("acceptance")}
+                    title={t.switchToSingleAcceptance}
+                    className={`px-3 py-1 rounded-lg text-xs font-black transition-all ${
+                      viewMode === "acceptance"
+                        ? "bg-indigo-600 text-white shadow-sm"
+                        : "text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white"
+                    }`}
+                  >
+                    {t.viewModeAcceptance}
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="view-mode-emission"
+                    onClick={() => handleViewModeChange("emission")}
+                    title={t.switchToSingleEmission}
+                    className={`px-3 py-1 rounded-lg text-xs font-black transition-all ${
+                      viewMode === "emission"
+                        ? "bg-indigo-600 text-white shadow-sm"
+                        : "text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white"
+                    }`}
+                  >
+                    {t.viewModeEmission}
+                  </button>
+                </div>
+              </>
+            )}
           </div>
 
-          {viewMode !== "split" ? (
+          {isSingleVideoJob || viewMode !== "split" ? (
             <div className="flex items-center flex-wrap gap-2">
+              {/* Safe Zones quick toggle in Single Inspection Toolbar */}
+              {((results?.spec_qa_report ?? job.spec_qa_report)?.safe_zones?.length ?? 0) > 0 && (
+                <button
+                  type="button"
+                  data-testid="toolbar-safe-zones-btn"
+                  onClick={() => setShowSafeZones(!showSafeZones)}
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-black border transition-all ${
+                    showSafeZones
+                      ? "bg-cyan-600 text-white border-cyan-500 shadow-md"
+                      : "bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-white/10 hover:bg-slate-200 dark:hover:bg-slate-700"
+                  }`}
+                  title="Pokaż/ukryj strefy bezpieczne (Safe Zones)"
+                >
+                  {showSafeZones ? <EyeIcon className="w-3.5 h-3.5" /> : <EyeSlashIcon className="w-3.5 h-3.5" />}
+                  <span>Safe Zones</span>
+                </button>
+              )}
+
               {/* Loupe Toggle */}
               <button
                 type="button"
@@ -1635,12 +1786,13 @@ const VideoComparison: React.FC<VideoComparisonProps> = ({ job, onJobReanalyzed,
           </div>
         )}
 
-        {/* Video Players - Side by Side or Single Mode (never unmounting hidden <video>) */}
+        {/* Video Players - Side by Side or Single Mode */}
         <div
           id="video-player-section"
-          className={`grid grid-cols-1 ${viewMode === "split" ? "lg:grid-cols-2" : ""} gap-0 mb-4`}
+          className={`grid grid-cols-1 ${!isSingleVideoJob && viewMode === "split" ? "lg:grid-cols-2" : ""} gap-0 mb-4`}
         >
-          {/* Acceptance Video */}
+          {/* Acceptance Video (Pair Mode Only) */}
+          {!isSingleVideoJob && (
           <div
             data-testid="acceptance-player-card"
             className={`${
@@ -1816,14 +1968,15 @@ const VideoComparison: React.FC<VideoComparisonProps> = ({ job, onJobReanalyzed,
               </span>
             </div>
           </div>
+          )}
 
           {/* Emission Video */}
           <div
             data-testid="emission-player-card"
             className={`${
-              viewMode === "acceptance" ? "hidden " : ""
+              !isSingleVideoJob && viewMode === "acceptance" ? "hidden " : ""
             }bg-white dark:bg-[#161824] rounded-2xl ${
-              viewMode === "split" ? "lg:rounded-l-none" : ""
+              !isSingleVideoJob && viewMode === "split" ? "lg:rounded-l-none" : ""
             } shadow-xl border border-slate-200 dark:border-white/10 overflow-hidden transition-colors`}
           >
             <div className="px-4 py-2.5 border-b border-slate-200 dark:border-white/10 bg-slate-100 dark:bg-[#12131c]">
@@ -1832,25 +1985,27 @@ const VideoComparison: React.FC<VideoComparisonProps> = ({ job, onJobReanalyzed,
                   <div className="flex items-center space-x-2">
                     <span className="w-2 h-2 rounded-full bg-indigo-500"></span>
                     <h3 className="text-xs font-black text-brand-cobalt dark:text-white uppercase tracking-wider">
-                      {t.emissionVideo}
+                      {isSingleVideoJob ? t.videoFileToInspect : t.emissionVideo}
                     </h3>
                   </div>
                   <div className="flex items-center space-x-1.5">
-                    <button
-                      type="button"
-                      data-testid="card-toggle-single-emission"
-                      onClick={() =>
-                        handleViewModeChange(viewMode === "emission" ? "split" : "emission")
-                      }
-                      title={
-                        viewMode === "emission"
-                          ? t.switchToSplitView
-                          : t.switchToSingleEmission
-                      }
-                      className="text-[10px] font-black text-indigo-700 dark:text-cyan-300 bg-indigo-50 dark:bg-indigo-950/60 hover:bg-indigo-100 dark:hover:bg-indigo-900/60 px-2 py-0.5 rounded-md border border-indigo-200 dark:border-indigo-800/50 transition-colors print:hidden"
-                    >
-                      {viewMode === "emission" ? `⇄ ${t.splitViewShort}` : `⤢ ${t.singleViewShort}`}
-                    </button>
+                    {!isSingleVideoJob && (
+                      <button
+                        type="button"
+                        data-testid="card-toggle-single-emission"
+                        onClick={() =>
+                          handleViewModeChange(viewMode === "emission" ? "split" : "emission")
+                        }
+                        title={
+                          viewMode === "emission"
+                            ? t.switchToSplitView
+                            : t.switchToSingleEmission
+                        }
+                        className="text-[10px] font-black text-indigo-700 dark:text-cyan-300 bg-indigo-50 dark:bg-indigo-950/60 hover:bg-indigo-100 dark:hover:bg-indigo-900/60 px-2 py-0.5 rounded-md border border-indigo-200 dark:border-indigo-800/50 transition-colors print:hidden"
+                      >
+                        {viewMode === "emission" ? `⇄ ${t.splitViewShort}` : `⤢ ${t.singleViewShort}`}
+                      </button>
+                    )}
                     <span className="text-[10px] font-bold text-slate-600 dark:text-slate-300 bg-slate-200 dark:bg-slate-800 px-2 py-0.5 rounded-md border border-slate-300 dark:border-white/10">
                       ID: {job.emission_file_id}
                     </span>
@@ -2000,9 +2155,9 @@ const VideoComparison: React.FC<VideoComparisonProps> = ({ job, onJobReanalyzed,
                 )}
 
                 {/* Safe Zones Overlay */}
-                {showSafeZones && results?.spec_qa_report?.safe_zones && (
+                {showSafeZones && (results?.spec_qa_report ?? job.spec_qa_report)?.safe_zones && (
                     <SafeZonesOverlay
-                        safeZones={results.spec_qa_report.safe_zones}
+                        safeZones={(results?.spec_qa_report ?? job.spec_qa_report)!.safe_zones}
                         videoRef={emissionVideoRef}
                         containerRef={emissionContainerRef}
                     />
@@ -2225,18 +2380,20 @@ const VideoComparison: React.FC<VideoComparisonProps> = ({ job, onJobReanalyzed,
             </span>
           </div>
 
-          {/* Timeline Legend */}
-          <div className="flex items-center justify-center gap-6 text-xs text-slate-500 dark:text-slate-400 mt-4 pt-3 border-t border-slate-100 dark:border-white/5">
-            <div className="flex items-center font-bold">
-              <div className="w-2.5 h-2.5 bg-red-600 dark:bg-rose-500 rounded-full mr-2 shadow-sm"></div>
-              {t.videoDifferences}
-            </div>
+          {/* Timeline Legend (Pair Mode Only) */}
+          {!isSingleVideoJob && (
+            <div className="flex items-center justify-center gap-6 text-xs text-slate-500 dark:text-slate-400 mt-4 pt-3 border-t border-slate-100 dark:border-white/5">
+              <div className="flex items-center font-bold">
+                <div className="w-2.5 h-2.5 bg-red-600 dark:bg-rose-500 rounded-full mr-2 shadow-sm"></div>
+                {t.videoDifferences}
+              </div>
 
-            <div className="flex items-center font-bold">
-              <div className="w-2.5 h-2.5 bg-indigo-500 dark:bg-indigo-400 rounded-full mr-2 shadow-sm"></div>
-              {t.audioDifferences}
+              <div className="flex items-center font-bold">
+                <div className="w-2.5 h-2.5 bg-indigo-500 dark:bg-indigo-400 rounded-full mr-2 shadow-sm"></div>
+                {t.audioDifferences}
+              </div>
             </div>
-          </div>
+          )}
         </div>
 
         {/* Results Panel */}
@@ -2246,7 +2403,7 @@ const VideoComparison: React.FC<VideoComparisonProps> = ({ job, onJobReanalyzed,
               <div className="flex items-center">
                 <DocumentChartBarIcon className="w-6 h-6 text-indigo-600 dark:text-cyan-400 mr-3" />
                 <h2 className="text-xl font-black text-slate-900 dark:text-white">
-                  {t.comparisonResultsTitle}
+                  {isSingleVideoJob ? t.singleQaResultsTitle : t.comparisonResultsTitle}
                 </h2>
                 {loading && <span className="ml-2 text-xs font-bold text-slate-400">{t.loadingParens}</span>}
               </div>
@@ -2272,7 +2429,8 @@ const VideoComparison: React.FC<VideoComparisonProps> = ({ job, onJobReanalyzed,
                  </button>
               </div>
 
-              {/* Re-analyze dropdown with current level indicator */}
+              {/* Re-analyze dropdown with current level indicator (Pair Mode Only) */}
+              {!isSingleVideoJob && (
               <div className="flex items-center gap-2 print:hidden">
                 <span className="text-xs font-bold text-slate-500 dark:text-slate-400">
                   {t.currentLevelLabel} <span className="font-black capitalize text-slate-800 dark:text-slate-200">{job.comparison_type === "automation" ? "Automation" : (job.sensitivity_level || "medium")}</span>
@@ -2341,11 +2499,13 @@ const VideoComparison: React.FC<VideoComparisonProps> = ({ job, onJobReanalyzed,
                   );
                 })}
               </div>
+              )}
             </div>
 
             {results ? (
               <>
-                {/* Similarity Scores - Minimalist & Unified */}
+                {/* Similarity Scores - Minimalist & Unified (Pair Mode Only) */}
+                {!isSingleVideoJob && (
                 <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mb-8">
                   {/* Overall Similarity */}
                   <div className="text-center p-5 bg-slate-50 dark:bg-[#12131c] border border-slate-200 dark:border-white/10 print:border-slate-300 rounded-2xl break-inside-avoid page-break-inside-avoid">
@@ -2386,8 +2546,9 @@ const VideoComparison: React.FC<VideoComparisonProps> = ({ job, onJobReanalyzed,
                     </p>
                   </div>
                 </div>
+                )}
 
-                {/* ======================== SPEC QA REPORT CARD (UNDER SIMILARITY CARDS) ======================== */}
+                {/* ======================== SPEC QA REPORT CARD ======================== */}
                 {(results.spec_qa_report || job.spec_qa_report || job.status === "completed") && (
                   <div className="mb-8">
                     <SpecReportCard
@@ -2403,6 +2564,114 @@ const VideoComparison: React.FC<VideoComparisonProps> = ({ job, onJobReanalyzed,
                   const audio = results.overall_result.report_data.audio;
                   const loudness = audio.loudness;
                   const similarity = audio.similarity;
+
+                  if (isSingleVideoJob) {
+                    const emiLufs =
+                      typeof loudness?.emission?.integrated_lufs === "number"
+                        ? loudness.emission.integrated_lufs
+                        : typeof audio.emission_lufs === "number"
+                        ? audio.emission_lufs
+                        : null;
+                    const emiPeak =
+                      typeof loudness?.emission?.true_peak_db === "number"
+                        ? loudness.emission.true_peak_db
+                        : typeof audio.emission_true_peak === "number"
+                        ? audio.emission_true_peak
+                        : null;
+                    const isSilent = audio.has_audio === false || audio.no_audio_tracks === true;
+
+                    return (
+                      <div
+                        id="audio-results-section"
+                        data-testid="single-audio-results-section"
+                        className="mb-8 border border-slate-200 dark:border-white/10 print:border-slate-300 rounded-2xl overflow-hidden"
+                      >
+                        <div className="flex items-center justify-between p-4 bg-slate-100 dark:bg-[#12131c] border-b border-slate-200 dark:border-white/10 print:border-slate-300">
+                          <h3 className="text-xs font-black text-slate-900 dark:text-white flex items-center uppercase tracking-wider">
+                            🔊 {t.singleAudioLoudnessTitle}
+                            {isSilent && (
+                              <span className="ml-2 px-2.5 py-0.5 bg-slate-200 dark:bg-slate-800 text-slate-700 dark:text-slate-300 text-[11px] rounded-md font-bold border border-slate-300 dark:border-white/10">
+                                {t.silentFileNoAudio}
+                              </span>
+                            )}
+                          </h3>
+                        </div>
+
+                        {/* Single Emission Loudness Card */}
+                        <div className="border-b border-slate-200 dark:border-white/10 print:border-slate-300 break-inside-avoid page-break-inside-avoid">
+                          <div className="bg-slate-200 dark:bg-slate-800 text-slate-900 dark:text-white px-4 py-2 font-black text-xs text-center uppercase tracking-wider">
+                            {t.emissionLufs}
+                          </div>
+                          <div className="p-5 bg-slate-50 dark:bg-slate-900/60 max-w-md mx-auto">
+                            {emiLufs !== null ? (
+                              <>
+                                <div className="text-center mb-3">
+                                  <span
+                                    data-testid="single-emission-lufs-value"
+                                    className="text-3xl font-black text-slate-900 dark:text-white"
+                                  >
+                                    {emiLufs}
+                                  </span>
+                                  <span className="text-xs font-bold text-slate-500 dark:text-slate-400 ml-1">
+                                    LUFS
+                                  </span>
+                                </div>
+                                <div className="text-xs font-bold text-slate-600 dark:text-slate-300">
+                                  <div className="flex justify-between">
+                                    <span>{t.truePeakLabel}</span>
+                                    <span data-testid="single-emission-peak-value" className="font-mono">
+                                      {emiPeak !== null ? `${emiPeak} dBTP` : "N/A"}
+                                    </span>
+                                  </div>
+                                </div>
+                              </>
+                            ) : (
+                              <p className="text-slate-400 text-xs italic text-center">
+                                {isSilent ? t.noAudioTrack : t.noData}
+                              </p>
+                            )}
+                          </div>
+                        </div>
+
+                        {/* Single Emission Waveform */}
+                        <div className="mt-5 mb-6 px-4 break-inside-avoid page-break-inside-avoid">
+                          <h4 className="text-xs font-black text-slate-700 dark:text-slate-200 uppercase tracking-wider mb-3 flex items-center">
+                            <span className="bg-slate-100 dark:bg-slate-800 p-1.5 rounded-lg mr-2">🌊</span>
+                            {t.singleAudioWaveformTitle}
+                          </h4>
+                          <div className="bg-slate-50 dark:bg-slate-900/60 rounded-2xl border border-slate-200 dark:border-white/10 print:border-slate-300 p-4">
+                            <div className="relative">
+                              <div className="flex justify-between items-center mb-1">
+                                <span className="text-[11px] font-black text-rose-600 dark:text-rose-400 uppercase tracking-wider">
+                                  {t.emissionAudio}
+                                </span>
+                                {emissionWaveformError && (
+                                  <span
+                                    className={`text-[10px] font-bold px-2 rounded border ${
+                                      emissionWaveformError === "No audio track"
+                                        ? "text-slate-500 bg-slate-100 dark:bg-slate-800 border-slate-200 dark:border-white/10"
+                                        : "text-rose-500 bg-white dark:bg-slate-900 border-rose-200"
+                                    }`}
+                                  >
+                                    {emissionWaveformError === "No audio track"
+                                      ? t.noAudioTrack
+                                      : `${t.errorPrefix}: ${emissionWaveformError}`}
+                                  </span>
+                                )}
+                              </div>
+                              <div className="h-[60px] w-full bg-white dark:bg-[#12131c] rounded-xl border border-rose-100 dark:border-rose-900/40 relative overflow-hidden">
+                                <div
+                                  ref={emissionWaveformRef}
+                                  className="absolute inset-0 h-full w-full"
+                                />
+                                <div className="absolute top-1/2 left-0 right-0 h-px bg-rose-100 dark:bg-rose-900/40 z-0"></div>
+                              </div>
+                            </div>
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  }
 
                   return (
                     <div id="audio-results-section" className="mb-8 border border-slate-200 dark:border-white/10 print:border-slate-300 rounded-2xl overflow-hidden">
@@ -2743,7 +3012,7 @@ const VideoComparison: React.FC<VideoComparisonProps> = ({ job, onJobReanalyzed,
                 })()}
 
                 {/* ======================== INSPECT DIFFERENCES REPORT SECTION ======================== */}
-                {videoDifferencesFound && (
+                {!isSingleVideoJob && videoDifferencesFound && (
                   <div
                     data-testid="inspect-differences-print-section"
                     className="hidden print:block mt-8 pt-6 border-t border-slate-200 dark:border-white/10 print:border-slate-300 break-inside-avoid page-break-inside-avoid"
@@ -2897,7 +3166,7 @@ const VideoComparison: React.FC<VideoComparisonProps> = ({ job, onJobReanalyzed,
           jobId={job.id}
           clientName={(job as any).client_name || ""}
           lang={lang}
-          specQaReport={results?.spec_qa_report || null}
+          specQaReport={results?.spec_qa_report ?? job.spec_qa_report ?? null}
           onSaveSuccess={onBackToDashboard}
         />
       )}

@@ -790,7 +790,7 @@ const Dashboard: React.FC<DashboardProps> = ({ onSelectJob, viewMode, lang = "PL
                 >
                   + Nowy profil
                 </button>
-                <FileUpload onJobCreated={() => fetchJobs()} />
+                <FileUpload onJobCreated={() => fetchJobs()} lang={lang} />
               </div>
             </div>
             
@@ -836,6 +836,7 @@ const Dashboard: React.FC<DashboardProps> = ({ onSelectJob, viewMode, lang = "PL
                   >
                     <option value="" className="dark:bg-[#161824]">All Types</option>
                     <option value="full" className="dark:bg-[#161824]">Full Comparison</option>
+                    <option value="single_qa" className="dark:bg-[#161824]">Single Video QA</option>
                     <option value="video_only" className="dark:bg-[#161824]">Video Only</option>
                     <option value="audio_only" className="dark:bg-[#161824]">Audio Only</option>
                     <option value="automation" className="dark:bg-[#161824]">Automation</option>
@@ -903,7 +904,11 @@ const Dashboard: React.FC<DashboardProps> = ({ onSelectJob, viewMode, lang = "PL
                   </tr>
                 </thead>
                 <tbody className="bg-white dark:bg-[#161824] divide-y divide-slate-100 dark:divide-white/5">
-                  {filteredJobs.map((job: ComparisonJob) => (
+                  {filteredJobs.map((job: ComparisonJob) => {
+                    const isSingleQa =
+                      job.job_mode === "single" || job.comparison_type === "single_qa";
+                    const specVerdict = job.spec_qa_report?.verdict;
+                    return (
                     <tr key={job.id} className="hover:bg-slate-50 dark:hover:bg-slate-800/40 transition-colors">
                       <td className="w-[30%] max-w-[320px] px-3 py-4">
                         <div className="flex items-center min-w-0 max-w-[280px] xl:max-w-[320px] cursor-pointer group" onClick={() => job.status === "completed" && onSelectJob(job)}>
@@ -917,8 +922,16 @@ const Dashboard: React.FC<DashboardProps> = ({ onSelectJob, viewMode, lang = "PL
                             >
                               {job.job_name}
                             </div>
-                            <div className="flex items-center gap-2 text-xs font-bold text-slate-400 truncate">
-                              <span>ID: {job.cradle_id}</span>
+                            <div className="flex items-center flex-wrap gap-1.5 text-xs font-bold text-slate-400 truncate mt-0.5">
+                              <span>ID: {job.cradle_id || "—"}</span>
+                              {isSingleQa && (
+                                <span
+                                  data-testid={`single-qa-badge-${job.id}`}
+                                  className="inline-flex items-center px-1.5 py-0.5 rounded-md text-[10px] font-black uppercase tracking-wider bg-cyan-50 dark:bg-cyan-500/15 text-cyan-700 dark:text-cyan-300 border border-cyan-200 dark:border-cyan-500/30"
+                                >
+                                  {t.singleQaBadge}
+                                </span>
+                              )}
                               {job.publisher && (
                                 <span className="inline-flex items-center px-2 py-0.5 rounded-md text-[10px] font-bold bg-indigo-50 dark:bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-500/30">
                                   {job.publisher}
@@ -937,7 +950,29 @@ const Dashboard: React.FC<DashboardProps> = ({ onSelectJob, viewMode, lang = "PL
                         </div>
                       </td>
                       <td className="px-3 py-4 whitespace-nowrap">
-                        {job.status === "completed" && job.metrics ? (
+                        {isSingleQa ? (
+                          job.status === "completed" ? (
+                            specVerdict === "PASS" ? (
+                              <span className="inline-flex items-center px-2.5 py-1 rounded-lg text-xs font-black bg-emerald-100 dark:bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-500/30">
+                                SPEC: PASS
+                              </span>
+                            ) : specVerdict === "FAIL" ? (
+                              <span className="inline-flex items-center px-2.5 py-1 rounded-lg text-xs font-black bg-rose-100 dark:bg-rose-500/15 text-rose-700 dark:text-rose-300 border border-rose-200 dark:border-rose-500/30">
+                                SPEC: FAIL
+                              </span>
+                            ) : specVerdict === "REVIEW" ? (
+                              <span className="inline-flex items-center px-2.5 py-1 rounded-lg text-xs font-black bg-amber-100 dark:bg-amber-500/15 text-amber-700 dark:text-amber-300 border border-amber-200 dark:border-amber-500/30">
+                                SPEC: REVIEW
+                              </span>
+                            ) : (
+                              <span className="inline-flex items-center px-2.5 py-1 rounded-lg text-[11px] font-bold bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-white/10">
+                                {t.specNoProfileBadge}
+                              </span>
+                            )
+                          ) : (
+                            <span className="text-slate-400 text-xs font-bold">-</span>
+                          )
+                        ) : job.status === "completed" && job.metrics ? (
                           <div className="flex flex-wrap gap-1.5">
                             <MetricBadge label="O" value={job.metrics.overall_similarity} />
                             <MetricBadge label="V" value={job.metrics.video_similarity} />
@@ -982,7 +1017,8 @@ const Dashboard: React.FC<DashboardProps> = ({ onSelectJob, viewMode, lang = "PL
                         </div>
                       </td>
                     </tr>
-                  ))}
+                    );
+                  })}
                 </tbody>
               </table>
             </div>

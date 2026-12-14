@@ -332,13 +332,17 @@ class ComparisonService:
                 details={"job_id": job_id, "comparison_type": str(job.comparison_type.value)}
             )
 
+            is_single_video_job = (
+                check_comp_type(job.comparison_type, ComparisonType.SINGLE_QA)
+                or (isinstance(job.processing_config, dict) and job.processing_config.get("job_mode") == "single")
+            )
+
             # Get file paths
-            acceptance_path = job.acceptance_file.file_path
+            acceptance_path = job.acceptance_file.file_path if (job.acceptance_file and not is_single_video_job) else None
             emission_path = job.emission_file.file_path
-            
-            # Ensure absolute paths
+
             # Ensure absolute paths (with fallback logic)
-            if not Path(acceptance_path).is_absolute():
+            if acceptance_path and not Path(acceptance_path).is_absolute():
                 # Try backend-relative first (legacy)
                 backend_rel = Path(__file__).parent.parent / acceptance_path
                 if backend_rel.exists():
@@ -364,13 +368,47 @@ class ComparisonService:
                     else:
                          emission_path = str(backend_rel.resolve())
 
-            logger.info(f"📄 Acceptance: {acceptance_path}")
-            logger.info(f"📄 Emission: {emission_path}")
+            if is_single_video_job:
+                logger.info(f"📄 Single Video QA File: {emission_path}")
+            else:
+                logger.info(f"📄 Acceptance: {acceptance_path}")
+                logger.info(f"📄 Emission: {emission_path}")
 
             # 0. Technical Spec QA Validation (runs on emission file before heavy Video/Audio phase)
             spec_qa_report = None
-            raw_job_cfg = job.processing_config or {}
+            raw_job_cfg = dict(job.processing_config or {})
             spec_profile_id = raw_job_cfg.get("spec_profile_id")
+            if (
+                is_single_video_job
+                and not (isinstance(spec_profile_id, str) and spec_profile_id.strip())
+                and raw_job_cfg.get("spec_auto_detected") is not False
+                and not raw_job_cfg.get("spec_qa_skip_reason")
+                and job.emission_file is not None
+            ):
+                try:
+                    from .spec_qa_service import infer_spec_params
+
+                    inferred_prof, inferred_dur = infer_spec_params(
+                        job.emission_file.original_name or job.emission_file.filename,
+                        job.emission_file.width,
+                        job.emission_file.height,
+                        job.emission_file.file_format,
+                        job.emission_file.codec,
+                        cradle_meta=raw_job_cfg.get("cradle_spec_metadata")
+                        if isinstance(raw_job_cfg.get("cradle_spec_metadata"), dict)
+                        else None,
+                    )
+                    if inferred_prof:
+                        spec_profile_id = inferred_prof
+                        raw_job_cfg["spec_profile_id"] = inferred_prof
+                        raw_job_cfg["spec_auto_detected"] = True
+                        if inferred_dur is not None and raw_job_cfg.get("expected_duration_s") is None:
+                            raw_job_cfg["expected_duration_s"] = inferred_dur
+                        job.processing_config = raw_job_cfg
+                        db.commit()
+                except Exception as infer_exc:
+                    logger.warning(f"⚠️ Could not auto-infer spec profile in Single Video QA: {infer_exc}")
+
             if isinstance(spec_profile_id, str) and spec_profile_id.strip():
                 expected_dur_raw = raw_job_cfg.get("expected_duration_s")
                 expected_dur = (
@@ -398,6 +436,100 @@ class ComparisonService:
                     )
                 except Exception as spec_exc:
                     logger.warning(f"⚠️ Spec QA validation skipped due to error: {spec_exc}")
+
+            # ── SINGLE VIDEO QA FAST-TRACK (no acceptance file / no pair diffing) ──
+            if is_single_video_job:
+                logger.info(f"🎯 Single Video QA pipeline active for job {job_id}: skipping pair video/audio comparison.")
+                job.progress = 50.0
+                db.commit()
+
+                from services.audio_service import get_audio_stream_count, measure_loudness
+
+                emi_audio_streams = 0
+                try:
+                    emi_audio_streams = get_audio_stream_count(Path(emission_path))
+                except Exception as probe_audio_e:
+                    logger.warning(f"Could not probe audio streams for single video: {probe_audio_e}")
+
+                emi_has_audio = emi_audio_streams > 0
+                emission_loudness: Dict[str, Any] = {
+                    "integrated_lufs": None,
+                    "true_peak_db": None,
+                    "duration_seconds": job.emission_file.duration if job.emission_file else None,
+                    "sample_rate": job.emission_file.audio_sample_rate if job.emission_file else None,
+                }
+
+                if emi_has_audio:
+                    try:
+                        measured = measure_loudness(emission_path)
+                        if isinstance(measured, dict):
+                            emission_loudness.update(measured)
+                    except Exception as lufs_err:
+                        logger.warning(f"⚠️ Single video loudness measurement failed: {lufs_err}")
+                        emission_loudness["error"] = str(lufs_err)
+
+                emi_lufs = emission_loudness.get("integrated_lufs")
+                emi_true_peak = emission_loudness.get("true_peak_db")
+
+                single_audio_result: Dict[str, Any] = {
+                    "job_mode": "single",
+                    "has_audio": emi_has_audio,
+                    "emi_has_audio": emi_has_audio,
+                    "acc_has_audio": None,
+                    "has_audio_any": emi_has_audio,
+                    "audio_pair_comparable": False,
+                    "no_audio_tracks": not emi_has_audio,
+                    "audio_mismatch": False,
+                    "similarity_score": None,
+                    "acceptance_lufs": None,
+                    "emission_lufs": emi_lufs,
+                    "emission_true_peak": emi_true_peak,
+                    "lufs_difference": None,
+                    "message": None if emi_has_audio else "Silent video (no audio streams)",
+                    "loudness": {
+                        "acceptance": None,
+                        "emission": emission_loudness,
+                        "acceptance_lufs": None,
+                        "emission_lufs": emi_lufs,
+                        "emission_true_peak": emi_true_peak,
+                        "lufs_difference": None,
+                        "comparison": None,
+                        "has_loudness_differences": False,
+                    },
+                }
+
+                single_results: Dict[str, Any] = {
+                    "job_mode": "single",
+                    "video_result": None,
+                    "audio_result": single_audio_result,
+                    "spec_qa_report": spec_qa_report,
+                    "success": True,
+                }
+
+                job.progress = 90.0
+                db.commit()
+
+                self._save_results(db, job, single_results)
+
+                job.status = JobStatus.COMPLETED
+                job.completed_at = datetime.now(timezone.utc)
+                job.progress = 100.0
+                if job.started_at:
+                    try:
+                        start = job.started_at
+                        end = job.completed_at
+                        if start and end:
+                            if start.tzinfo is not None and end.tzinfo is None:
+                                start = start.replace(tzinfo=None)
+                            elif start.tzinfo is None and end.tzinfo is not None:
+                                end = end.replace(tzinfo=None)
+                            job.processing_duration = (end - start).total_seconds()
+                    except Exception as dur_err:
+                        logger.error(f"Error calculating duration: {dur_err}")
+
+                db.commit()
+                logger.info(f"✅ Single Video QA job {job_id} completed successfully")
+                return single_results
 
             # Get sensitivity configuration
             sensitivity = job.sensitivity_level.value if job.sensitivity_level else "medium"
@@ -928,42 +1060,51 @@ class ComparisonService:
         
         video_result = clean_results.get("video_result")
         audio_result = clean_results.get("audio_result")
-        
+
+        is_single_video_job = (
+            check_comp_type(job.comparison_type, ComparisonType.SINGLE_QA)
+            or (isinstance(job.processing_config, dict) and job.processing_config.get("job_mode") == "single")
+            or clean_results.get("job_mode") == "single"
+        )
+
         # Calculate overall similarity
-        overall_similarity = 1.0
+        overall_similarity: Optional[float] = None if is_single_video_job else 1.0
         has_differences = False
         has_error = False
-        
-        if video_result:
-            # video_result is now a dict (after ensure_serializable)
-            error_msg = video_result.get("error_message")
-            if error_msg:
-                has_error = True
-                has_differences = True
-                overall_similarity = 0.0
-            else:
-                overall_similarity = min(overall_similarity, video_result.get("overall_similarity", 1.0))
-                has_differences = has_differences or video_result.get("frames_with_differences", 0) > 0
-            
-        if audio_result and isinstance(audio_result, dict):
-            if audio_result.get("audio_mismatch"):
-                has_differences = True
-                overall_similarity = 0.0
-            elif audio_result.get("no_audio_tracks") or audio_result.get("has_audio") is False:
-                # Source files have no audio streams (silent video / GIF) — DO NOT penalize overall_similarity!
-                pass
-            elif "error" in audio_result:
-                has_error = True
-                has_differences = True
-                overall_similarity = 0.0
-            else:
-                audio_similarity = audio_result.get("similarity_score")
-                if audio_similarity is not None:
-                    overall_similarity = min(overall_similarity, audio_similarity)
-                    has_differences = has_differences or audio_similarity < 0.99
+
+        if not is_single_video_job:
+            if video_result:
+                # video_result is now a dict (after ensure_serializable)
+                error_msg = video_result.get("error_message")
+                if error_msg:
+                    has_error = True
+                    has_differences = True
+                    overall_similarity = 0.0
+                else:
+                    overall_similarity = min(overall_similarity, video_result.get("overall_similarity", 1.0))
+                    has_differences = has_differences or video_result.get("frames_with_differences", 0) > 0
+
+            if audio_result and isinstance(audio_result, dict):
+                if audio_result.get("audio_mismatch"):
+                    has_differences = True
+                    overall_similarity = 0.0
+                elif audio_result.get("no_audio_tracks") or audio_result.get("has_audio") is False:
+                    # Source files have no audio streams (silent video / GIF) — DO NOT penalize overall_similarity!
+                    pass
+                elif "error" in audio_result:
+                    has_error = True
+                    has_differences = True
+                    overall_similarity = 0.0
+                else:
+                    audio_similarity = audio_result.get("similarity_score")
+                    if audio_similarity is not None:
+                        overall_similarity = min(overall_similarity, audio_similarity)
+                        has_differences = has_differences or audio_similarity < 0.99
 
         # Build report data
-        report_data = {}
+        report_data: Dict[str, Any] = {}
+        if is_single_video_job:
+            report_data["job_mode"] = "single"
 
         # Add audio results to report_data
         if audio_result and isinstance(audio_result, dict):
@@ -978,6 +1119,11 @@ class ComparisonService:
                 "voiceover": audio_result.get("voiceover"),
                 "speech_to_text": audio_result.get("speech_to_text"),
             }
+            if is_single_video_job:
+                report_data["audio"]["acceptance_lufs"] = None
+                report_data["audio"]["emission_lufs"] = audio_result.get("emission_lufs")
+                report_data["audio"]["emission_true_peak"] = audio_result.get("emission_true_peak")
+                report_data["audio"]["lufs_difference"] = None
 
         # Add video diff frames to report_data
         if video_result:
@@ -997,11 +1143,15 @@ class ComparisonService:
         # Create main comparison result
         comparison_result = ComparisonResult(
             job_id=job.id,
-            overall_similarity=overall_similarity,
-            is_match=not has_differences,
+            overall_similarity=None if is_single_video_job else overall_similarity,
+            is_match=None if is_single_video_job else (not has_differences),
             video_similarity=video_result.get("overall_similarity") if video_result else None,
-            video_differences_count=video_result.get("frames_with_differences", 0) if video_result else 0,
-            audio_similarity=audio_result.get("similarity_score") if audio_result else None,
+            video_differences_count=(
+                None
+                if is_single_video_job
+                else (video_result.get("frames_with_differences", 0) if video_result else 0)
+            ),
+            audio_similarity=None if is_single_video_job else (audio_result.get("similarity_score") if audio_result else None),
             difference_timestamps=video_result.get("difference_timestamps") if video_result else None,
             report_data=report_data if report_data else None,
         )
@@ -1068,22 +1218,36 @@ class ComparisonService:
         # Save audio results
         if audio_result and isinstance(audio_result, dict) and "error" not in audio_result:
             metadata = audio_result.get("comparison_metadata", {})
-            sim_score = audio_result.get("similarity_score")
+            sim_score = None if is_single_video_job else audio_result.get("similarity_score")
+            emi_loud_meta = (
+                audio_result.get("loudness", {}).get("emission")
+                if isinstance(audio_result.get("loudness"), dict)
+                else None
+            )
+            lufs_diff_val = (
+                None
+                if is_single_video_job
+                else (
+                    (audio_result.get("loudness", {}).get("comparison") or {}).get("lufs_difference")
+                    if isinstance(audio_result.get("loudness"), dict)
+                    else None
+                )
+            )
             audio_db_result = AudioComparisonResult(
                 job_id=job.id,
                 similarity_score=sim_score,
-                spectral_similarity=metadata.get("spectral_similarity"),
-                mfcc_similarity=metadata.get("mfcc_similarity"),
+                spectral_similarity=None if is_single_video_job else metadata.get("spectral_similarity"),
+                mfcc_similarity=None if is_single_video_job else metadata.get("mfcc_similarity"),
+                lufs_difference=lufs_diff_val,
+                sample_rate=emi_loud_meta.get("sample_rate") if isinstance(emi_loud_meta, dict) else None,
+                duration_seconds=emi_loud_meta.get("duration_seconds") if isinstance(emi_loud_meta, dict) else None,
+                algorithm_used="EBU_R128_SINGLE" if is_single_video_job else "FFT+MFCC+CrossCorr",
                 audio_analysis_data=audio_result,  # This is already clean_results["audio_result"]
             )
             db.add(audio_db_result)
 
-            # Option B: Add a single general AUDIO_SPECTRAL difference on the timeline
-            # UWAGA (QA vs UI): Próg 0.99 służy wyłącznie do wygenerowania wizualnego markera
-            # (znacznika) na osi czasu w interfejsie użytkownika.
-            # Rzeczywisty werdykt QA zapada w AnalystService (Zasady Decyzyjne), gdzie
-            # obowiązują inne progi (REVIEW dla < 0.95, REJECT dla < 0.90).
-            if sim_score is not None and sim_score < 0.99:
+            # Option B: Add a single general AUDIO_SPECTRAL difference on the timeline (pair mode only)
+            if not is_single_video_job and sim_score is not None and sim_score < 0.99:
                 if sim_score >= 0.95:
                     audio_sev = SeverityLevel.LOW
                 elif sim_score >= 0.85:
@@ -1092,7 +1256,7 @@ class ComparisonService:
                     audio_sev = SeverityLevel.HIGH
                 else:
                     audio_sev = SeverityLevel.CRITICAL
-                    
+
                 audio_diff = DifferenceTimestamp(
                     job_id=job.id,
                     timestamp_seconds=0.0,
@@ -1102,20 +1266,21 @@ class ComparisonService:
                 )
                 db.add(audio_diff)
 
-
         # --- Phase 2: Analyst Brain (Agent 2) ---
-        # Call this BEFORE the main commit to avoid deadlocks in SQLite
-        try:
-            db.flush() # Push pending results to DB so snapshot can read them
-            clean_results["overall_similarity"] = overall_similarity
-            self._run_ai_analyst(db, job.id, clean_results)
-        except Exception as ai_e:
-            logger.error(f"⚠️ AI Analyst failed: {ai_e}")
-        finally:
-            # GC cleanup after Ollama — model is unloaded (keep_alive=0) but Python wrappers
-            # linger. Force collection before final DB commit to free ~1-2 GB sooner.
-            import gc
-            gc.collect()
+        # Skip automatic pair Analyst decision for Single Video QA (manual inspection + Spec QA)
+        if not is_single_video_job:
+            # Call this BEFORE the main commit to avoid deadlocks in SQLite
+            try:
+                db.flush() # Push pending results to DB so snapshot can read them
+                clean_results["overall_similarity"] = overall_similarity
+                self._run_ai_analyst(db, job.id, clean_results)
+            except Exception as ai_e:
+                logger.error(f"⚠️ AI Analyst failed: {ai_e}")
+            finally:
+                # GC cleanup after Ollama — model is unloaded (keep_alive=0) but Python wrappers
+                # linger. Force collection before final DB commit to free ~1-2 GB sooner.
+                import gc
+                gc.collect()
 
         db.commit()
         logger.info(f"💾 Saved comparison results for job {job.id}")

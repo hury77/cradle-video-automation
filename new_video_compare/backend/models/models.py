@@ -68,6 +68,7 @@ class ComparisonType(enum.Enum):
     FULL = "full"  # Both video and audio
     AUTOMATION = "automation"  # Sequential: Video HIGH → gc → Full Audio (Demucs+Whisper) → 1 job
     VO_TRANSCRIPT = "vo_transcript"  # Automation but forces Demucs+Whisper
+    SINGLE_QA = "single_qa"  # Single video technical Spec QA + loudness + manual inspection
 
 
 class SensitivityLevel(enum.Enum):
