@@ -208,6 +208,14 @@ async def create_comparison_job(
             elif inferred_duration is not None and proc_config.get("spec_profile_id"):
                 proc_config["expected_duration_s"] = inferred_duration
 
+        from services.publisher_service import extract_publisher_for_job, upsert_publisher_in_db
+
+        pub_val, pub_fmt_val, pub_source, matched_pid = extract_publisher_for_job(
+            explicit_publisher=job_data.publisher,
+            explicit_publisher_format=job_data.publisher_format,
+            processing_config=proc_config,
+        )
+
         comparison_job = ComparisonJobModel(
             job_name=job_data.job_name,
             job_description=job_data.job_description,
@@ -218,11 +226,22 @@ async def create_comparison_job(
             processing_config=proc_config,
             cradle_id=job_data.cradle_id,
             client_name=job_data.client_name,
+            publisher=pub_val,
+            publisher_format=pub_fmt_val,
             created_by=job_data.created_by,
             status=JobStatus.PENDING,
         )
 
         db.add(comparison_job)
+        if pub_val:
+            upsert_publisher_in_db(
+                db,
+                pub_val,
+                source=pub_source,
+                default_profile_id=matched_pid,
+                increment_jobs=1,
+                commit=False,
+            )
         db.commit()
         db.refresh(comparison_job)
 
@@ -537,6 +556,8 @@ async def auto_pair_files_for_comparison(
     spec_profile_id: Optional[str] = Form(None),
     expected_duration_s: Optional[float] = Form(None),
     cradle_spec_metadata: Optional[str] = Form(None),
+    publisher: Optional[str] = Form(None),
+    publisher_format: Optional[str] = Form(None),
 ):
     """
     Automatically pair acceptance and emission files for a Cradle ID and create comparison job
@@ -595,6 +616,8 @@ async def auto_pair_files_for_comparison(
         emission_file_id=emission_file.id,
         comparison_type=comparison_type,
         cradle_id=cradle_id,
+        publisher=publisher,
+        publisher_format=publisher_format,
         processing_config=proc_config,
         spec_profile_id=spec_profile_id,
         expected_duration_s=expected_duration_s,
@@ -654,11 +677,11 @@ async def get_comparison_results(
         DifferenceTimestamp.job_id == job_id
     ).all()
     
-    # Extract publisher metadata safely from processing_config
+    # Prefer persisted SQLite columns with safe fallback to processing_config.cradle_spec_metadata
     proc_cfg = job.processing_config if isinstance(job.processing_config, dict) else {}
     cradle_meta = proc_cfg.get("cradle_spec_metadata") if isinstance(proc_cfg.get("cradle_spec_metadata"), dict) else {}
-    raw_pub = cradle_meta.get("publisher_title")
-    raw_pub_fmt = cradle_meta.get("publisher_format_name")
+    raw_pub = job.publisher if (isinstance(job.publisher, str) and job.publisher.strip()) else cradle_meta.get("publisher_title")
+    raw_pub_fmt = job.publisher_format if (isinstance(job.publisher_format, str) and job.publisher_format.strip()) else cradle_meta.get("publisher_format_name")
     publisher_val = raw_pub.strip() if isinstance(raw_pub, str) and raw_pub.strip() else None
     publisher_fmt_val = raw_pub_fmt.strip() if isinstance(raw_pub_fmt, str) and raw_pub_fmt.strip() else None
 
@@ -830,6 +853,14 @@ async def reanalyze_job(
                     cradle_meta=cradle_meta,
                 )
 
+    from services.publisher_service import extract_publisher_for_job, upsert_publisher_in_db
+
+    re_pub, re_pub_fmt, re_source, re_pid = extract_publisher_for_job(
+        explicit_publisher=original_job.publisher,
+        explicit_publisher_format=original_job.publisher_format,
+        processing_config=proc_config,
+    )
+
     # Create new job with same files but new sensitivity/type
     new_job = ComparisonJobModel(
         job_name=f"{original_job.job_name} (re-analyzed: {sensitivity_level}, {new_comparison_type.value})",
@@ -841,11 +872,22 @@ async def reanalyze_job(
         processing_config=proc_config,
         cradle_id=original_job.cradle_id,
         client_name=original_job.client_name,  # BUGFIX: propagate client name to re-analyzed jobs
+        publisher=re_pub,
+        publisher_format=re_pub_fmt,
         created_by=original_job.created_by,
         status=JobStatus.PENDING,
     )
     
     db.add(new_job)
+    if re_pub:
+        upsert_publisher_in_db(
+            db,
+            re_pub,
+            source=re_source,
+            default_profile_id=re_pid,
+            increment_jobs=1,
+            commit=False,
+        )
     db.commit()
     db.refresh(new_job)
     

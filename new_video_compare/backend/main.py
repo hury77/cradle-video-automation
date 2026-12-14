@@ -212,11 +212,23 @@ def ensure_spec_qa_column(db_engine=None) -> None:
         logger.warning(f"⚠️ Could not verify/add spec_qa_report column: {exc}")
 
 
+def ensure_publisher_schema(db_engine=None, db_session_factory=None, profiles_dir=None):
+    """Idempotently ensure publisher columns/table and backfill historical publishers."""
+    from services.publisher_service import ensure_publisher_schema as _ensure_pub
+
+    return _ensure_pub(
+        db_engine=db_engine,
+        db_session_factory=db_session_factory,
+        profiles_dir=profiles_dir,
+    )
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     logger.info("Uruchomienie aplikacji - system WebSocket zainicjalizowany")
     verify_git_hooks()
     ensure_spec_qa_column()
+    ensure_publisher_schema()
     try:
         recover_interrupted_jobs()
     except Exception as recovery_err:

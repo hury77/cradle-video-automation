@@ -268,10 +268,12 @@ def _extract_profile_aspect_and_res(
 def _record_observed_cradle_metadata(
     cradle_meta: Optional[Dict[str, Any]],
     profiles_dir: Optional[Path] = None,
+    db_session_factory=None,
 ) -> None:
     """
     Passively record unique non-empty (publisher_title, publisher_format_name, dimensions)
-    combinations observed in Cradle metadata into observed_cradle_publishers.json.
+    combinations observed in Cradle metadata into observed_cradle_publishers.json
+    and persist non-empty publisher names into SQLite `publishers`.
     """
     if not isinstance(cradle_meta, dict) or not cradle_meta:
         return
@@ -281,6 +283,18 @@ def _record_observed_cradle_metadata(
     dimensions = str(cradle_meta.get("dimensions") or "").strip()
     if not (pub_title or pub_format or dimensions):
         return
+
+    if pub_title:
+        try:
+            from services.publisher_service import record_observed_publisher_to_sqlite
+
+            record_observed_publisher_to_sqlite(
+                pub_title,
+                source="cradle",
+                db_session_factory=db_session_factory,
+            )
+        except Exception as db_exc:
+            logger.debug(f"Could not sync observed Cradle publisher to SQLite: {db_exc}")
 
     try:
         target_dir = (
@@ -1635,6 +1649,18 @@ def create_custom_profile(
     if meta_dict or overwrite:
         _save_publisher_metadata_entry(profile_id, meta_dict, profiles_dir=base_dir)
 
+    if meta_dict.get("publisher_title"):
+        try:
+            from services.publisher_service import record_observed_publisher_to_sqlite
+
+            record_observed_publisher_to_sqlite(
+                meta_dict["publisher_title"],
+                source="spec_profile",
+                default_profile_id=profile_id,
+            )
+        except Exception as db_exc:
+            logger.debug(f"Could not sync custom profile publisher to SQLite: {db_exc}")
+
     reload_registry(profiles_dir=base_dir)
     return present_profile(validated).model_dump(mode="json")
 
@@ -1763,12 +1789,64 @@ def _clean_check_item_description(text: str) -> str:
     return text
 
 
+def sync_job_publisher_from_profile(
+    job: Any,
+    profile_id: Optional[str],
+    *,
+    db: Any = None,
+    profiles_dir: Optional[Path] = None,
+    commit: bool = False,
+) -> Optional[str]:
+    """
+    If `job.publisher` is empty and `profile_id` maps to a known publisher (from
+    emea_catalog.yaml, publisher_metadata.json, or custom YAML), populate `job.publisher`
+    (and `job.publisher_format` if empty) and register the publisher in SQLite `publishers`.
+    """
+    if job is None or not isinstance(profile_id, str) or not profile_id.strip():
+        return None
+    try:
+        from services.publisher_service import (
+            clean_publisher_value,
+            resolve_profile_publisher,
+            upsert_publisher_in_db,
+        )
+
+        p_pub, p_fmt = resolve_profile_publisher(profile_id.strip(), profiles_dir=profiles_dir)
+        if not p_pub:
+            return None
+
+        existing_pub = clean_publisher_value(getattr(job, "publisher", None))
+        existing_fmt = clean_publisher_value(getattr(job, "publisher_format", None))
+        was_empty = existing_pub is None
+
+        if was_empty:
+            job.publisher = p_pub
+        if existing_fmt is None and p_fmt:
+            job.publisher_format = p_fmt
+
+        if db is not None:
+            upsert_publisher_in_db(
+                db,
+                existing_pub or p_pub,
+                source="spec_profile",
+                default_profile_id=profile_id.strip(),
+                increment_jobs=1 if was_empty else 0,
+                commit=commit,
+            )
+        return job.publisher
+    except Exception as exc:
+        logger.debug(f"Could not sync job publisher from profile '{profile_id}': {exc}")
+        return None
+
+
 def evaluate_emission_file(
     file_path: str,
     profile_id: str,
     expected_duration_s: Optional[float] = None,
     *,
     profiles_dir: Optional[Path] = None,
+    job: Any = None,
+    db: Any = None,
 ) -> Dict[str, Any]:
     """
     Evaluate an emission video file against a spec-qa-engine profile and return
@@ -1792,6 +1870,15 @@ def evaluate_emission_file(
             dumped_prof = loaded_profile.model_dump(mode="json")
             allowed_containers = _extract_rule_values(
                 (dumped_prof.get("rules") or {}).get("container.format")
+            )
+
+        if loaded_profile is not None or profile_id:
+            sync_job_publisher_from_profile(
+                job,
+                profile_id,
+                db=db,
+                profiles_dir=profiles_dir,
+                commit=False,
             )
 
         order_context: Optional[OrderContext] = None

@@ -15,6 +15,8 @@ class ComparisonJobBase(BaseModel):
     comparison_type: ComparisonTypeEnum = ComparisonTypeEnum.FULL
     cradle_id: Optional[str] = Field(None, max_length=100)
     client_name: Optional[str] = Field(None, max_length=200)
+    publisher: Optional[str] = Field(None, max_length=200)
+    publisher_format: Optional[str] = Field(None, max_length=200)
 
 
 class ComparisonJobCreate(ComparisonJobBase):
@@ -48,6 +50,8 @@ class ComparisonJobUpdate(BaseModel):
     progress: Optional[float] = Field(None, ge=0, le=100)
     error_message: Optional[str] = None
     processing_config: Optional[Dict[str, Any]] = None
+    publisher: Optional[str] = Field(None, max_length=200)
+    publisher_format: Optional[str] = Field(None, max_length=200)
 
 
 class JobMetricsResponse(BaseModel):
@@ -70,6 +74,8 @@ class ComparisonJobResponse(ComparisonJobBase):
     progress: float
     error_message: Optional[str] = None
     processing_config: Optional[Dict[str, Any]] = None
+    publisher: Optional[str] = Field(None, max_length=200)
+    publisher_format: Optional[str] = Field(None, max_length=200)
 
     # Timing
     started_at: Optional[datetime] = None
@@ -101,6 +107,10 @@ class ComparisonJobResponse(ComparisonJobBase):
 
     @model_validator(mode="after")
     def _populate_publisher_from_config(self) -> "ComparisonJobResponse":
+        if isinstance(self.publisher, str):
+            self.publisher = self.publisher.strip() or None
+        if isinstance(self.publisher_format, str):
+            self.publisher_format = self.publisher_format.strip() or None
         if isinstance(self.processing_config, dict):
             meta = self.processing_config.get("cradle_spec_metadata")
             if isinstance(meta, dict):

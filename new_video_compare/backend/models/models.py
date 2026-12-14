@@ -232,6 +232,8 @@ class ComparisonJob(Base):
     # Integration fields
     cradle_id = Column(String(100), nullable=True, index=True)
     client_name = Column(String(200), nullable=True, index=True)  # Client name from Cradle
+    publisher = Column(String(200), nullable=True, index=True)
+    publisher_format = Column(String(200), nullable=True)
     external_job_id = Column(String(100), nullable=True, index=True)
 
     # User/system identification
@@ -591,6 +593,28 @@ class WhisperHallucination(Base):
 
     def __repr__(self):
         return f"<WhisperHallucination(phrase='{self.phrase}', lang={self.language}, match='{self.match_type.value}')>"
+
+
+class Publisher(Base):
+    """Canonical dictionary of observed and configured publishers"""
+
+    __tablename__ = "publishers"
+
+    id = Column(Integer, primary_key=True, index=True)
+    name = Column(String(200), unique=True, nullable=False, index=True)
+    normalized_name = Column(String(200), unique=True, nullable=False, index=True)
+    source = Column(String(50), nullable=False, default="cradle")  # "cradle" | "spec_profile" | "manual"
+    default_profile_id = Column(String(200), nullable=True)
+    jobs_count = Column(Integer, nullable=False, default=0)
+    first_seen_at = Column(
+        DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), nullable=False
+    )
+    last_seen_at = Column(
+        DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), nullable=False
+    )
+
+    def __repr__(self):
+        return f"<Publisher(name='{self.name}', source='{self.source}', jobs={self.jobs_count})>"
 
 
 # =============================================================================

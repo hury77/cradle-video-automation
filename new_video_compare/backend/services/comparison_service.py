@@ -388,6 +388,8 @@ class ComparisonService:
                         emission_path,
                         spec_profile_id.strip(),
                         expected_duration_s=expected_dur,
+                        job=job,
+                        db=db,
                     )
                     job.spec_qa_report = spec_qa_report
                     db.commit()

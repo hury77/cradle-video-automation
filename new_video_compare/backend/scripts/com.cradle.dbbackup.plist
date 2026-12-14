@@ -19,9 +19,9 @@
     <integer>14400</integer> <!-- Co 4 godziny (14400 sekund) -->
 
     <key>StandardOutPath</key>
-    <string>/Users/hubert.rycaj/Documents/cradle-video-automation/new_video_compare/backend/logs/launchd_backup_out.log</string>
+    <string>/Users/hubert.rycaj/.cradle_data/logs/launchd_backup_out.log</string>
 
     <key>StandardErrorPath</key>
-    <string>/Users/hubert.rycaj/Documents/cradle-video-automation/new_video_compare/backend/logs/launchd_backup_err.log</string>
+    <string>/Users/hubert.rycaj/.cradle_data/logs/launchd_backup_err.log</string>
 </dict>
 </plist>
