@@ -367,6 +367,31 @@ def ensure_publisher_schema(
                         commit=False,
                     )
 
+            # 1b. Seed canonical publisher aliases mapped in publisher_metadata.json
+            meta_path = target_profiles_dir / "publisher_metadata.json"
+            if meta_path.is_file():
+                try:
+                    meta_data = json.loads(meta_path.read_text(encoding="utf-8"))
+                    if isinstance(meta_data, dict):
+                        for pid, pmeta in meta_data.items():
+                            if not isinstance(pmeta, dict):
+                                continue
+                            canonical_list = pmeta.get("canonical_publishers")
+                            if isinstance(canonical_list, list):
+                                for c_pub in canonical_list:
+                                    c_clean = clean_publisher_value(c_pub)
+                                    if c_clean:
+                                        upsert_publisher_in_db(
+                                            db,
+                                            c_clean,
+                                            source="spec_profile",
+                                            default_profile_id=pid,
+                                            increment_jobs=0,
+                                            commit=False,
+                                        )
+                except Exception as exc:
+                    logger.debug(f"Could not seed canonical_publishers from publisher_metadata.json: {exc}")
+
             # 2. Seed publishers from observed_cradle_publishers.json
             obs_path = target_profiles_dir / "observed_cradle_publishers.json"
             if obs_path.is_file():
