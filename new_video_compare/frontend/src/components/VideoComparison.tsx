@@ -911,8 +911,10 @@ const VideoComparison: React.FC<VideoComparisonProps> = ({ job, onJobReanalyzed,
       const target = (e.target as HTMLElement | null) || (document.activeElement as HTMLElement | null);
       if (target) {
         const tag = target.tagName;
+        const isNonRangeInput =
+          tag === "INPUT" && (target as HTMLInputElement).type !== "range";
         if (
-          tag === "INPUT" ||
+          isNonRangeInput ||
           tag === "TEXTAREA" ||
           tag === "SELECT" ||
           target.isContentEditable
@@ -921,12 +923,7 @@ const VideoComparison: React.FC<VideoComparisonProps> = ({ job, onJobReanalyzed,
         }
       }
 
-      if (
-        viewMode !== "split" &&
-        (e.key === "ArrowLeft" || e.key === "ArrowRight") &&
-        !e.ctrlKey &&
-        !e.metaKey
-      ) {
+      if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
         e.preventDefault();
         const direction = e.key === "ArrowRight" ? 1 : -1;
         if (e.altKey) {
@@ -2123,53 +2120,51 @@ const VideoComparison: React.FC<VideoComparisonProps> = ({ job, onJobReanalyzed,
             </div>
           </div>
 
-          {/* Single Mode Arrow Step Selector & Frame Counter */}
-          {viewMode !== "split" && (
+          {/* Arrow Step Selector & Frame Counter (Side-by-Side and Single Mode) */}
+          <div
+            data-testid="timeline-step-bar"
+            className="flex items-center justify-center flex-wrap gap-2 mt-4 pt-3 border-t border-slate-100 dark:border-white/5"
+          >
             <div
-              data-testid="timeline-step-bar"
-              className="flex items-center justify-center flex-wrap gap-2 mt-4 pt-3 border-t border-slate-100 dark:border-white/5"
+              data-testid="timeline-arrow-step-controls"
+              className="inline-flex items-center rounded-xl bg-slate-100 dark:bg-[#12131c] p-1 border border-slate-200 dark:border-white/10 gap-0.5"
             >
-              <div
-                data-testid="timeline-arrow-step-controls"
-                className="inline-flex items-center rounded-xl bg-slate-100 dark:bg-[#12131c] p-1 border border-slate-200 dark:border-white/10 gap-0.5"
-              >
-                {(
-                  [
-                    { mode: "1f", label: "1f", title: t.arrowStep1fTitle },
-                    { mode: "5f", label: "5f", title: t.arrowStep5fTitle },
-                    { mode: "1s", label: "1s", title: t.arrowStep1sTitle },
-                  ] as const
-                ).map(({ mode, label, title }) => {
-                  const isActive = arrowStepMode === mode;
-                  return (
-                    <button
-                      key={mode}
-                      type="button"
-                      data-testid={`arrow-step-${mode}`}
-                      aria-pressed={isActive}
-                      onClick={() => setArrowStepMode(mode)}
-                      title={title}
-                      className={`px-2.5 py-0.5 rounded-lg text-[11px] font-black font-mono transition-colors ${
-                        isActive
-                          ? "bg-indigo-600 text-white shadow-sm dark:bg-cyan-500 dark:text-slate-950"
-                          : "text-slate-700 dark:text-slate-300 hover:bg-white dark:hover:bg-slate-800"
-                      }`}
-                    >
-                      {label}
-                    </button>
-                  );
-                })}
-              </div>
-
-              <span
-                data-testid="single-frame-counter"
-                title={t.frameCounterTitle}
-                className="inline-flex items-center px-2.5 py-1 rounded-xl bg-slate-100 dark:bg-[#12131c] border border-slate-200 dark:border-white/10 text-[11px] font-mono font-bold text-indigo-700 dark:text-cyan-300 tabular-nums"
-              >
-                {`${formatPreciseTimelineClock(currentTime)} • ${t.frameAbbrev} ${currentFrameNumber} @ ${formatFpsDisplay(effectiveFps)} fps`}
-              </span>
+              {(
+                [
+                  { mode: "1f", label: "1f", title: t.arrowStep1fTitle },
+                  { mode: "5f", label: "5f", title: t.arrowStep5fTitle },
+                  { mode: "1s", label: "1s", title: t.arrowStep1sTitle },
+                ] as const
+              ).map(({ mode, label, title }) => {
+                const isActive = arrowStepMode === mode;
+                return (
+                  <button
+                    key={mode}
+                    type="button"
+                    data-testid={`arrow-step-${mode}`}
+                    aria-pressed={isActive}
+                    onClick={() => setArrowStepMode(mode)}
+                    title={title}
+                    className={`px-2.5 py-0.5 rounded-lg text-[11px] font-black font-mono transition-colors ${
+                      isActive
+                        ? "bg-indigo-600 text-white shadow-sm dark:bg-cyan-500 dark:text-slate-950"
+                        : "text-slate-700 dark:text-slate-300 hover:bg-white dark:hover:bg-slate-800"
+                    }`}
+                  >
+                    {label}
+                  </button>
+                );
+              })}
             </div>
-          )}
+
+            <span
+              data-testid="single-frame-counter"
+              title={t.frameCounterTitle}
+              className="inline-flex items-center px-2.5 py-1 rounded-xl bg-slate-100 dark:bg-[#12131c] border border-slate-200 dark:border-white/10 text-[11px] font-mono font-bold text-indigo-700 dark:text-cyan-300 tabular-nums"
+            >
+              {`${formatPreciseTimelineClock(currentTime)} • ${t.frameAbbrev} ${currentFrameNumber} @ ${formatFpsDisplay(effectiveFps)} fps`}
+            </span>
+          </div>
 
           {/* Timeline Legend */}
           <div className="flex items-center justify-center gap-6 text-xs text-slate-500 dark:text-slate-400 mt-4 pt-3 border-t border-slate-100 dark:border-white/5">

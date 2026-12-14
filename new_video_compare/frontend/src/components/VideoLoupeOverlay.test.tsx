@@ -361,10 +361,13 @@ describe("VideoComparison Single Mode, Loupe integration, keyboard shortcuts, an
     expect(emiCard).not.toHaveClass("hidden");
     expect(container.querySelectorAll("video").length).toBe(2);
 
-    // Ignore shortcut when focus is inside INPUT
-    const rangeInputs = container.querySelectorAll("input");
-    fireEvent.keyDown(rangeInputs[0], { key: "0" });
+    // Ignore shortcut when focus is inside a text INPUT (while range sliders remain keyboard-friendly)
+    const textInput = document.createElement("input");
+    textInput.type = "text";
+    document.body.appendChild(textInput);
+    fireEvent.keyDown(textInput, { key: "0" });
     expect(accCard).toHaveClass("hidden");
+    document.body.removeChild(textInput);
 
     // Return to Side-by-Side via keyboard shortcut "0"
     fireEvent.keyDown(window, { key: "0" });
@@ -624,16 +627,64 @@ describe("VideoComparison Single Mode, Loupe integration, keyboard shortcuts, an
     expect(screen.getByTestId("single-frame-counter")).toHaveTextContent("@ 25 fps");
   });
 
-  test("steps ±1f (ArrowLeft/Right), ±5f (Shift+ArrowLeft/Right), and ±1s (Alt+ArrowLeft/Right) in Single Mode while keeping both videos synced", () => {
+  test("steps ±1f, ±5f, ±1s with ArrowLeft/Right (plus Shift/Alt) in both Side-by-Side and Single Mode while keeping both videos synced", () => {
     const { container } = render(<VideoComparison job={baseJob} lang="PL" />);
     const videos = container.querySelectorAll("video");
     const accVideo = videos[0];
     const emiVideo = videos[1];
 
-    // ArrowRight in Split mode does NOT step Single timeline
+    // Timeline step bar (1f | 5f | 1s) and frame counter are visible in default Side-by-Side (split) mode
+    expect(screen.queryByTestId("step-back-1s")).toBeNull();
+    expect(screen.queryByTestId("step-forward-1f")).toBeNull();
+    const timelineSection = screen.getByTestId("timeline-controls-section");
+    const timelineQueries = within(timelineSection);
+    expect(timelineQueries.getByTestId("arrow-step-1f")).toHaveTextContent("1f");
+    expect(timelineQueries.getByTestId("arrow-step-5f")).toHaveTextContent("5f");
+    expect(timelineQueries.getByTestId("arrow-step-1s")).toHaveTextContent("1s");
+    expect(timelineQueries.getByTestId("arrow-step-1f")).toHaveAttribute(
+      "aria-pressed",
+      "true"
+    );
+    expect(timelineQueries.getByTestId("single-frame-counter")).toHaveTextContent(
+      "00:00.00 • kl. 0 @ 25 fps"
+    );
+
+    // ArrowRight in Side-by-Side mode steps +1f (+0.04s) and syncs both videos
     fireEvent.keyDown(window, { key: "ArrowRight" });
-    expect(accVideo.currentTime).toBe(0);
-    expect(emiVideo.currentTime).toBe(0);
+    expect(accVideo.currentTime).toBeCloseTo(0.04, 5);
+    expect(emiVideo.currentTime).toBeCloseTo(0.04, 5);
+    expect(timelineQueries.getByTestId("single-frame-counter")).toHaveTextContent(
+      "00:00.04 • kl. 1 @ 25 fps"
+    );
+
+    // Shift + ArrowRight & Alt + ArrowRight work in Side-by-Side mode too
+    fireEvent.keyDown(window, { key: "ArrowRight", shiftKey: true });
+    expect(timelineQueries.getByTestId("single-frame-counter")).toHaveTextContent(
+      "00:00.24 • kl. 6 @ 25 fps"
+    );
+    fireEvent.keyDown(window, { key: "ArrowRight", altKey: true });
+    expect(timelineQueries.getByTestId("single-frame-counter")).toHaveTextContent(
+      "00:01.24 • kl. 31 @ 25 fps"
+    );
+
+    // Clicking 5f / 1s in Side-by-Side mode changes plain ArrowLeft/ArrowRight step
+    fireEvent.click(timelineQueries.getByTestId("arrow-step-5f"));
+    fireEvent.keyDown(window, { key: "ArrowLeft" });
+    expect(timelineQueries.getByTestId("single-frame-counter")).toHaveTextContent(
+      "00:01.04 • kl. 26 @ 25 fps"
+    );
+    fireEvent.click(timelineQueries.getByTestId("arrow-step-1s"));
+    fireEvent.keyDown(window, { key: "ArrowLeft" });
+    expect(timelineQueries.getByTestId("single-frame-counter")).toHaveTextContent(
+      "00:00.04 • kl. 1 @ 25 fps"
+    );
+
+    // Reset back to 0.00s and 1f mode before testing Single Mode & playback pause
+    fireEvent.keyDown(window, { key: "ArrowLeft", altKey: true });
+    fireEvent.click(timelineQueries.getByTestId("arrow-step-1f"));
+    expect(timelineQueries.getByTestId("single-frame-counter")).toHaveTextContent(
+      "00:00.00 • kl. 0 @ 25 fps"
+    );
 
     // Enter Single Emission mode and start playback to verify stepping pauses both players
     fireEvent.click(screen.getByTestId("view-mode-emission"));
@@ -700,23 +751,6 @@ describe("VideoComparison Single Mode, Loupe integration, keyboard shortcuts, an
       "00:00.00 • kl. 0 @ 25 fps"
     );
 
-    // Verify segmented step selector (1f / 5f / 1s) and frame counter live inside timeline section,
-    // and old +/- step buttons are removed
-    expect(screen.queryByTestId("step-back-1s")).toBeNull();
-    expect(screen.queryByTestId("step-forward-1f")).toBeNull();
-    const timelineSection = screen.getByTestId("timeline-controls-section");
-    const timelineQueries = within(timelineSection);
-    expect(timelineQueries.getByTestId("arrow-step-1f")).toHaveTextContent("1f");
-    expect(timelineQueries.getByTestId("arrow-step-5f")).toHaveTextContent("5f");
-    expect(timelineQueries.getByTestId("arrow-step-1s")).toHaveTextContent("1s");
-    expect(timelineQueries.getByTestId("arrow-step-1f")).toHaveAttribute(
-      "aria-pressed",
-      "true"
-    );
-    expect(timelineQueries.getByTestId("single-frame-counter")).toHaveTextContent(
-      "00:00.00 • kl. 0 @ 25 fps"
-    );
-
     // Select 5f mode -> plain ArrowRight/ArrowLeft steps ±5 frames, Alt+ArrowRight still overrides to +1s
     fireEvent.click(timelineQueries.getByTestId("arrow-step-5f"));
     expect(timelineQueries.getByTestId("arrow-step-5f")).toHaveAttribute(
@@ -755,12 +789,23 @@ describe("VideoComparison Single Mode, Loupe integration, keyboard shortcuts, an
       "00:01.20 • kl. 30 @ 25 fps"
     );
 
-    // Ignore ArrowRight when focus is inside an INPUT element
-    const rangeInputs = container.querySelectorAll("input");
+    // ArrowRight on timeline <input type="range"> STILL steps frames (preventDefault stops native slider step)
+    const rangeInputs = container.querySelectorAll('input[type="range"]');
+    expect(rangeInputs.length).toBeGreaterThan(0);
     fireEvent.keyDown(rangeInputs[0], { key: "ArrowRight" });
     expect(timelineQueries.getByTestId("single-frame-counter")).toHaveTextContent(
-      "00:01.20 • kl. 30 @ 25 fps"
+      "00:02.20 • kl. 55 @ 25 fps"
     );
+
+    // Ignore ArrowRight when focus is inside a text <input>
+    const textInput = document.createElement("input");
+    textInput.type = "text";
+    document.body.appendChild(textInput);
+    fireEvent.keyDown(textInput, { key: "ArrowRight" });
+    expect(timelineQueries.getByTestId("single-frame-counter")).toHaveTextContent(
+      "00:02.20 • kl. 55 @ 25 fps"
+    );
+    document.body.removeChild(textInput);
   });
 
   test("redraws Loupe canvas immediately upon video seeked event during frame-by-frame navigation", () => {
