@@ -513,6 +513,26 @@ const VideoComparison: React.FC<VideoComparisonProps> = ({ job, onJobReanalyzed,
   const [emissionLoading, setEmissionLoading] = useState(true);
   const [acceptanceError, setAcceptanceError] = useState(false);
   const [emissionError, setEmissionError] = useState(false);
+  const [acceptanceArchived, setAcceptanceArchived] = useState(false);
+  const [emissionArchived, setEmissionArchived] = useState(false);
+
+  const handleMediaError = async (
+    url: string,
+    setLoadingFlag: (v: boolean) => void,
+    setErrorFlag: (v: boolean) => void,
+    setArchivedFlag: (v: boolean) => void
+  ) => {
+    setLoadingFlag(false);
+    setErrorFlag(true);
+    try {
+      const resp = await fetch(url, { method: "HEAD" });
+      if (resp.status === 404 || resp.status === 410) {
+        setArchivedFlag(true);
+      }
+    } catch {
+      // Network error — keep generic error state
+    }
+  };
 
 
 
@@ -1359,6 +1379,7 @@ const VideoComparison: React.FC<VideoComparisonProps> = ({ job, onJobReanalyzed,
                 emissionOffset
             }}
             initialTimestamp={inspectorInitialTimestamp}
+            lang={lang}
         />
 
         {/* View Mode & Single Inspection Toolbar */}
@@ -1683,20 +1704,31 @@ const VideoComparison: React.FC<VideoComparisonProps> = ({ job, onJobReanalyzed,
                   </div>
                 )}
                 {acceptanceError && (
-                  <div className="absolute inset-0 flex flex-col items-center justify-center bg-slate-900/80 z-10 backdrop-blur-sm">
-                    <p className="text-rose-400 text-xs font-bold">Failed to load media</p>
-                    <button
-                      onClick={() => {
-                        setAcceptanceError(false);
-                        setAcceptanceLoading(true);
-                        if (acceptanceVideoRef.current) {
-                          acceptanceVideoRef.current.load();
-                        }
-                      }}
-                      className="mt-2 px-3 py-1 bg-indigo-600 text-white text-xs font-bold rounded-lg hover:bg-indigo-700 transition-colors"
-                    >
-                      Retry
-                    </button>
+                  <div className="absolute inset-0 flex flex-col items-center justify-center bg-slate-900/85 z-10 backdrop-blur-sm px-6 text-center print:hidden">
+                    {acceptanceArchived ? (
+                      <div className="max-w-sm rounded-xl border border-amber-400/30 bg-amber-500/10 px-4 py-3">
+                        <p className="text-amber-200 text-xs font-semibold leading-relaxed">
+                          {t.videoArchivedNotice}
+                        </p>
+                      </div>
+                    ) : (
+                      <>
+                        <p className="text-rose-400 text-xs font-bold">Failed to load media</p>
+                        <button
+                          onClick={() => {
+                            setAcceptanceError(false);
+                            setAcceptanceArchived(false);
+                            setAcceptanceLoading(true);
+                            if (acceptanceVideoRef.current) {
+                              acceptanceVideoRef.current.load();
+                            }
+                          }}
+                          className="mt-2 px-3 py-1 bg-indigo-600 text-white text-xs font-bold rounded-lg hover:bg-indigo-700 transition-colors"
+                        >
+                          Retry
+                        </button>
+                      </>
+                    )}
                   </div>
                 )}
                 {isAcceptanceGif ? (
@@ -1705,10 +1737,14 @@ const VideoComparison: React.FC<VideoComparisonProps> = ({ job, onJobReanalyzed,
                     alt="Acceptance GIF"
                     className="w-full h-full object-contain"
                     onLoad={() => setAcceptanceLoading(false)}
-                    onError={() => {
-                      setAcceptanceLoading(false);
-                      setAcceptanceError(true);
-                    }}
+                    onError={() =>
+                      handleMediaError(
+                        acceptanceVideoUrl,
+                        setAcceptanceLoading,
+                        setAcceptanceError,
+                        setAcceptanceArchived
+                      )
+                    }
                   />
                 ) : (
                   <video
@@ -1719,10 +1755,14 @@ const VideoComparison: React.FC<VideoComparisonProps> = ({ job, onJobReanalyzed,
                     preload="auto"
                     onLoadedData={() => setAcceptanceLoading(false)}
                     onCanPlay={() => setAcceptanceLoading(false)}
-                    onError={() => {
-                      setAcceptanceLoading(false);
-                      setAcceptanceError(true);
-                    }}
+                    onError={() =>
+                      handleMediaError(
+                        acceptanceVideoUrl,
+                        setAcceptanceLoading,
+                        setAcceptanceError,
+                        setAcceptanceArchived
+                      )
+                    }
                   />
                 )}
 
@@ -1876,20 +1916,31 @@ const VideoComparison: React.FC<VideoComparisonProps> = ({ job, onJobReanalyzed,
                   </div>
                 )}
                 {emissionError && (
-                  <div className="absolute inset-0 flex flex-col items-center justify-center bg-slate-900/80 z-10 backdrop-blur-sm">
-                    <p className="text-rose-400 text-xs font-bold">Failed to load video</p>
-                    <button
-                      onClick={() => {
-                        setEmissionError(false);
-                        setEmissionLoading(true);
-                        if (emissionVideoRef.current) {
-                          emissionVideoRef.current.load();
-                        }
-                      }}
-                      className="mt-2 px-3 py-1 bg-indigo-600 text-white text-xs font-bold rounded-lg hover:bg-indigo-700 transition-colors"
-                    >
-                      Retry
-                    </button>
+                  <div className="absolute inset-0 flex flex-col items-center justify-center bg-slate-900/85 z-10 backdrop-blur-sm px-6 text-center print:hidden">
+                    {emissionArchived ? (
+                      <div className="max-w-sm rounded-xl border border-amber-400/30 bg-amber-500/10 px-4 py-3">
+                        <p className="text-amber-200 text-xs font-semibold leading-relaxed">
+                          {t.videoArchivedNotice}
+                        </p>
+                      </div>
+                    ) : (
+                      <>
+                        <p className="text-rose-400 text-xs font-bold">Failed to load video</p>
+                        <button
+                          onClick={() => {
+                            setEmissionError(false);
+                            setEmissionArchived(false);
+                            setEmissionLoading(true);
+                            if (emissionVideoRef.current) {
+                              emissionVideoRef.current.load();
+                            }
+                          }}
+                          className="mt-2 px-3 py-1 bg-indigo-600 text-white text-xs font-bold rounded-lg hover:bg-indigo-700 transition-colors"
+                        >
+                          Retry
+                        </button>
+                      </>
+                    )}
                   </div>
                 )}
                 {isEmissionGif ? (
@@ -1898,10 +1949,14 @@ const VideoComparison: React.FC<VideoComparisonProps> = ({ job, onJobReanalyzed,
                     alt="Emission GIF"
                     className="w-full h-full object-contain"
                     onLoad={() => setEmissionLoading(false)}
-                    onError={() => {
-                      setEmissionLoading(false);
-                      setEmissionError(true);
-                    }}
+                    onError={() =>
+                      handleMediaError(
+                        emissionVideoUrl,
+                        setEmissionLoading,
+                        setEmissionError,
+                        setEmissionArchived
+                      )
+                    }
                   />
                 ) : (
                   <video
@@ -1912,10 +1967,14 @@ const VideoComparison: React.FC<VideoComparisonProps> = ({ job, onJobReanalyzed,
                     preload="auto"
                     onLoadedData={() => setEmissionLoading(false)}
                     onCanPlay={() => setEmissionLoading(false)}
-                    onError={() => {
-                      setEmissionLoading(false);
-                      setEmissionError(true);
-                    }}
+                    onError={() =>
+                      handleMediaError(
+                        emissionVideoUrl,
+                        setEmissionLoading,
+                        setEmissionError,
+                        setEmissionArchived
+                      )
+                    }
                   />
                 )}
 

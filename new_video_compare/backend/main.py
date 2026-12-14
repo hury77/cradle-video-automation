@@ -108,6 +108,34 @@ async def dev_cleanup_loop():
         except Exception as err:
             logger.error(f"🧹 [CLEANER] Error in DEV periodic cleaner: {err}")
 
+
+async def live_retention_loop():
+    """Run 30-day retention cleanup periodically in LIVE mode."""
+    from config import settings
+    from services.retention_service import run_retention
+
+    if settings.is_development:
+        logger.info("🧹 [RETENTION] DEV mode detected. LIVE retention loop disabled.")
+        return
+
+    logger.info("🧹 [RETENTION] LIVE mode detected. Starting 30-day retention loop (initial delay 60s, interval 24h)...")
+    try:
+        await asyncio.sleep(60)
+        while True:
+            try:
+                res = await asyncio.to_thread(run_retention, execute=True)
+                freed_mb = res.freed_physical_bytes / (1024 ** 2)
+                logger.info(
+                    f"🧹 [RETENTION] Completed: deleted={res.deleted_count} files, "
+                    f"freed={freed_mb:.1f} MB ({res.freed_physical_gb:.3f} GB), "
+                    f"skipped={res.skipped_count}"
+                )
+            except Exception as err:
+                logger.error(f"🧹 [RETENTION] Error during LIVE retention run: {err}")
+            await asyncio.sleep(24 * 3600)
+    except asyncio.CancelledError:
+        logger.info("🧹 [RETENTION] LIVE retention loop cancelled.")
+
 def verify_git_hooks():
     try:
         repo_root = Path(__file__).parent.parent.parent
@@ -198,15 +226,17 @@ async def lifespan(app: FastAPI):
     
     logger.info("⚙️ Tryb deterministyczny (deterministic_rules_v1) aktywny.")
 
-    # Start periodic background cleanup task
+    # Start periodic background cleanup & retention tasks
     cleanup_task = asyncio.create_task(dev_cleanup_loop())
+    retention_task = asyncio.create_task(live_retention_loop())
     yield
-    # Clean up background task on exit
-    cleanup_task.cancel()
-    try:
-        await cleanup_task
-    except asyncio.CancelledError:
-        pass
+    # Clean up background tasks on exit
+    for task in (cleanup_task, retention_task):
+        task.cancel()
+        try:
+            await task
+        except asyncio.CancelledError:
+            pass
 
     logger.info("Zamknięcie aplikacji - czyszczenie połączeń WebSocket")
 

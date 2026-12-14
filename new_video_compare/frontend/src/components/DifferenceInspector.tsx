@@ -23,6 +23,7 @@ interface DifferenceInspectorProps {
         emissionOffset?: number;
     };
     initialTimestamp?: number | null;
+    lang?: 'PL' | 'EN';
 }
 
 const DifferenceInspector: React.FC<DifferenceInspectorProps> = ({
@@ -32,10 +33,13 @@ const DifferenceInspector: React.FC<DifferenceInspectorProps> = ({
     diffFrames,
     videoUrls,
     metadata,
-    initialTimestamp
+    initialTimestamp,
+    lang = 'PL'
 }) => {
     const [selectedIndex, setSelectedIndex] = useState(0);
     const [imagesLoaded, setImagesLoaded] = useState(false);
+    const [accVideoArchived, setAccVideoArchived] = useState(false);
+    const [emVideoArchived, setEmVideoArchived] = useState(false);
     
     // Heatmap Controls
     const [heatmapOpacity, setHeatmapOpacity] = useState(0.7);
@@ -51,6 +55,12 @@ const DifferenceInspector: React.FC<DifferenceInspectorProps> = ({
     const sortedDiffs = React.useMemo(() => {
         return [...differences].sort((a, b) => a.timestamp_seconds - b.timestamp_seconds);
     }, [differences]);
+
+    // Reset archived flags when modal opens or URLs change
+    useEffect(() => {
+        setAccVideoArchived(false);
+        setEmVideoArchived(false);
+    }, [isOpen, videoUrls.acceptance, videoUrls.emission]);
 
     // Reset/Sync index when opened with a specific timestamp
     useEffect(() => {
@@ -167,20 +177,34 @@ const DifferenceInspector: React.FC<DifferenceInspectorProps> = ({
                         <span className="text-xs text-gray-500">{metadata.acceptanceDims.width}x{metadata.acceptanceDims.height}</span>
                     </div>
                     <div className="flex-grow relative bg-black flex items-center justify-center group">
-                        <video 
-                            ref={accVideoRef}
-                            src={videoUrls.acceptance}
-                            className="max-w-full max-h-full object-contain"
-                            muted
-                            preload="auto"
-                            crossOrigin="anonymous"
-                            onLoadedMetadata={(e) => {
-                                const currentDiff = sortedDiffs[selectedIndex];
-                                if (currentDiff) {
-                                    e.currentTarget.currentTime = currentDiff.timestamp_seconds + (metadata.acceptanceOffset || 0);
-                                }
-                            }}
-                        />
+                        {accVideoArchived ? (
+                            <div className="flex flex-col items-center justify-center text-center px-6 py-4 text-slate-300">
+                                <span className="text-xs font-semibold text-amber-300 mb-1">
+                                    {lang === 'PL' ? 'Podgląd wideo zarchiwizowany (> 30 dni)' : 'Video preview archived (> 30 days)'}
+                                </span>
+                                <span className="text-[11px] text-slate-400">
+                                    {lang === 'PL'
+                                        ? 'Plik źródłowy został usunięty w ramach retencji. Mapa różnic pozostaje dostępna.'
+                                        : 'Source file removed by retention policy. Difference mask remains available.'}
+                                </span>
+                            </div>
+                        ) : (
+                            <video 
+                                ref={accVideoRef}
+                                src={videoUrls.acceptance}
+                                className="max-w-full max-h-full object-contain"
+                                muted
+                                preload="auto"
+                                crossOrigin="anonymous"
+                                onLoadedMetadata={(e) => {
+                                    const currentDiff = sortedDiffs[selectedIndex];
+                                    if (currentDiff) {
+                                        e.currentTarget.currentTime = currentDiff.timestamp_seconds + (metadata.acceptanceOffset || 0);
+                                    }
+                                }}
+                                onError={() => setAccVideoArchived(true)}
+                            />
+                        )}
                         <div className="absolute bottom-4 left-4 text-xs font-mono text-white bg-black/50 px-2 py-1 rounded">
                             {metadata.acceptanceName}
                         </div>
@@ -194,20 +218,34 @@ const DifferenceInspector: React.FC<DifferenceInspectorProps> = ({
                         <span className="text-xs text-gray-500">{metadata.emissionDims.width}x{metadata.emissionDims.height}</span>
                     </div>
                     <div className="flex-grow relative bg-black flex items-center justify-center">
-                        <video 
-                            ref={emVideoRef}
-                            src={videoUrls.emission}
-                            className="max-w-full max-h-full object-contain"
-                            muted
-                            preload="auto"
-                            crossOrigin="anonymous"
-                            onLoadedMetadata={(e) => {
-                                const currentDiff = sortedDiffs[selectedIndex];
-                                if (currentDiff) {
-                                    e.currentTarget.currentTime = currentDiff.timestamp_seconds + (metadata.emissionOffset || 0);
-                                }
-                            }}
-                        />
+                        {emVideoArchived ? (
+                            <div className="flex flex-col items-center justify-center text-center px-6 py-4 text-slate-300">
+                                <span className="text-xs font-semibold text-amber-300 mb-1">
+                                    {lang === 'PL' ? 'Podgląd wideo zarchiwizowany (> 30 dni)' : 'Video preview archived (> 30 days)'}
+                                </span>
+                                <span className="text-[11px] text-slate-400">
+                                    {lang === 'PL'
+                                        ? 'Plik źródłowy został usunięty w ramach retencji. Mapa różnic pozostaje dostępna.'
+                                        : 'Source file removed by retention policy. Difference mask remains available.'}
+                                </span>
+                            </div>
+                        ) : (
+                            <video 
+                                ref={emVideoRef}
+                                src={videoUrls.emission}
+                                className="max-w-full max-h-full object-contain"
+                                muted
+                                preload="auto"
+                                crossOrigin="anonymous"
+                                onLoadedMetadata={(e) => {
+                                    const currentDiff = sortedDiffs[selectedIndex];
+                                    if (currentDiff) {
+                                        e.currentTarget.currentTime = currentDiff.timestamp_seconds + (metadata.emissionOffset || 0);
+                                    }
+                                }}
+                                onError={() => setEmVideoArchived(true)}
+                            />
+                        )}
                          <div className="absolute bottom-4 left-4 text-xs font-mono text-white bg-black/50 px-2 py-1 rounded">
                             {metadata.emissionName}
                         </div>
@@ -241,7 +279,7 @@ const DifferenceInspector: React.FC<DifferenceInspectorProps> = ({
                     </div>
                     <div className="flex-grow relative bg-black flex items-center justify-center overflow-hidden">
                         {/* Layer 1: Context Video (Underlay) */}
-                        <div className={`absolute inset-0 flex items-center justify-center transition-opacity duration-300 ${showContext ? 'opacity-100' : 'opacity-0'}`}>
+                        <div className={`absolute inset-0 flex items-center justify-center transition-opacity duration-300 ${showContext && !accVideoArchived ? 'opacity-100' : 'opacity-0'}`}>
                              <video 
                                 ref={contextVideoRef}
                                 src={videoUrls.acceptance}
@@ -255,6 +293,7 @@ const DifferenceInspector: React.FC<DifferenceInspectorProps> = ({
                                         e.currentTarget.currentTime = currentDiff.timestamp_seconds + (metadata.acceptanceOffset || 0);
                                     }
                                 }}
+                                onError={() => setAccVideoArchived(true)}
                             />
                         </div>
 
