@@ -251,9 +251,17 @@ def _extract_profile_aspect_and_res(
             if isinstance(dumped, dict):
                 rules = dumped.get("rules") or {}
                 if not aspects:
-                    inferred = _infer_profile_aspect_ratio(rules)
-                    if inferred:
-                        aspects = [inferred.strip().lower()]
+                    ar_vals = [
+                        a.strip().lower()
+                        for a in _extract_rule_values(rules.get("video.aspect_ratio"))
+                        if isinstance(a, str) and a.strip()
+                    ]
+                    if ar_vals:
+                        aspects = ar_vals
+                    else:
+                        inferred = _infer_profile_aspect_ratio(rules)
+                        if inferred:
+                            aspects = [inferred.strip().lower()]
                 if not resolutions:
                     resolutions = [
                         r.strip().lower()
@@ -347,6 +355,64 @@ def _record_observed_cradle_metadata(
         logger.debug(f"Could not record observed Cradle metadata: {exc}")
 
 
+_FORMAT_KEYWORDS = (
+    "performance max",
+    "pmax",
+    "demand gen",
+    "in-stream",
+    "instream",
+    "shorts",
+    "reels",
+    "stories",
+    "feed",
+    "bumper",
+    "non-skippable",
+    "skippable",
+    "connected tv",
+    "ctv",
+)
+
+
+def _format_keyword_score(pub_format: str, meta: Dict[str, Any]) -> Tuple[int, bool]:
+    """
+    Score how well a Cradle publisher_format_name matches profile metadata.
+    Returns (score_delta, has_explicit_format_conflict).
+    """
+    meta_formats = _norm_meta_values(meta.get("publisher_format_name"))
+    meta_list_formats = _norm_meta_values(meta.get("formats"))
+    meta_aliases = _norm_meta_values(meta.get("publisher_aliases"))
+
+    if meta_formats:
+        if not pub_format:
+            return 0, True
+        if pub_format in meta_formats:
+            return 4, False
+        if pub_format in meta_list_formats:
+            return 3, False
+        # Check shared format keywords (e.g. "in-stream", "shorts", "reels", "performance max")
+        norm_pub = pub_format.replace("-", " ")
+        for kw in _FORMAT_KEYWORDS:
+            kw_norm = kw.replace("-", " ")
+            if kw_norm in norm_pub and any(kw_norm in mf.replace("-", " ") for mf in meta_formats):
+                return 2, False
+        return 0, True
+
+    if not pub_format:
+        return 0, False
+
+    if pub_format in meta_list_formats:
+        return 3, False
+
+    norm_pub = pub_format.replace("-", " ")
+    searchable = meta_list_formats + meta_aliases
+    for kw in _FORMAT_KEYWORDS:
+        kw_norm = kw.replace("-", " ")
+        if kw_norm in norm_pub and any(kw_norm in item.replace("-", " ") for item in searchable):
+            return 2, False
+
+    return 0, False
+
+
 def _match_dedicated_publisher_profile(
     registry: Any,
     cradle_meta: Dict[str, Any],
@@ -355,7 +421,8 @@ def _match_dedicated_publisher_profile(
 ) -> Tuple[Optional[str], bool]:
     """
     Match a dedicated publisher profile from registry using profile.metadata
-    and publisher_metadata.json (including publisher_aliases and aspect/dimension tie-breaking).
+    and publisher_metadata.json (including publisher_aliases, format keywords,
+    and aspect/dimension filtering and tie-breaking).
     Returns (profile_id, is_ambiguous). Fail-closed when multiple profiles still tie.
     """
     if registry is None or not cradle_meta:
@@ -377,9 +444,14 @@ def _match_dedicated_publisher_profile(
     for profile_id in registry.list_ids():
         try:
             loaded = registry.get(profile_id)
-            meta = getattr(loaded.profile, "metadata", None)
-            if meta is None:
-                meta = pub_meta_map.get(profile_id)
+            raw_meta = getattr(loaded.profile, "metadata", None)
+            file_meta = pub_meta_map.get(profile_id)
+            if isinstance(file_meta, dict) and isinstance(raw_meta, dict):
+                meta = {**file_meta, **raw_meta}
+            elif isinstance(raw_meta, dict):
+                meta = raw_meta
+            else:
+                meta = file_meta
         except Exception:
             continue
         if not isinstance(meta, dict):
@@ -394,11 +466,10 @@ def _match_dedicated_publisher_profile(
         else:
             continue
 
-        meta_formats = _norm_meta_values(meta.get("publisher_format_name"))
-        if meta_formats:
-            if not pub_format or pub_format not in meta_formats:
-                continue
-            score += 2
+        fmt_score, fmt_conflict = _format_keyword_score(pub_format, meta)
+        if fmt_conflict:
+            continue
+        score += fmt_score
 
         meta_dims = _norm_meta_values(meta.get("dimensions"))
         if meta_dims:
@@ -407,13 +478,19 @@ def _match_dedicated_publisher_profile(
                 continue
             score += 1
 
-        meta_aspects = _norm_meta_values(meta.get("aspect_ratio"))
-        if meta_aspects:
-            if not (eff_width and eff_height) or not any(
-                _aspect_matches(a, eff_width, eff_height) for a in meta_aspects
-            ):
+        prof_aspects, prof_res = _extract_profile_aspect_and_res(loaded, meta)
+        if eff_width and eff_height:
+            if prof_aspects:
+                if not any(_aspect_matches(a, eff_width, eff_height) for a in prof_aspects):
+                    continue
+                score += 2
+            dim_candidates = {d for d in (cradle_dims, res_str) if d}
+            if prof_res and (dim_candidates & set(prof_res)):
+                score += 1
+        else:
+            meta_aspects = _norm_meta_values(meta.get("aspect_ratio"))
+            if meta_aspects:
                 continue
-            score += 1
 
         if score > best_score:
             best_score = score

@@ -1801,38 +1801,38 @@ const VideoComparison: React.FC<VideoComparisonProps> = ({ job, onJobReanalyzed,
               viewMode === "split" ? "lg:rounded-r-none lg:border-r-0" : ""
             } shadow-xl border border-slate-200 dark:border-white/10 overflow-hidden transition-colors`}
           >
-            <div className="px-4 py-2.5 border-b border-slate-200 dark:border-white/10 bg-slate-100 dark:bg-[#12131c]">
-              <div className="flex flex-col">
-                <div className="flex items-center justify-between">
-                  <div className="flex items-center space-x-2">
-                    <span className="w-2 h-2 rounded-full bg-indigo-500"></span>
-                    <h3 className="text-xs font-black text-brand-cobalt dark:text-white uppercase tracking-wider">
-                      {t.acceptanceVideo}
-                    </h3>
-                  </div>
-                  <div className="flex items-center space-x-1.5">
-                    <button
-                      type="button"
-                      data-testid="card-toggle-single-acceptance"
-                      onClick={() =>
-                        handleViewModeChange(viewMode === "acceptance" ? "split" : "acceptance")
-                      }
-                      title={
-                        viewMode === "acceptance"
-                          ? t.switchToSplitView
-                          : t.switchToSingleAcceptance
-                      }
-                      className="text-[10px] font-black text-indigo-700 dark:text-cyan-300 bg-indigo-50 dark:bg-indigo-950/60 hover:bg-indigo-100 dark:hover:bg-indigo-900/60 px-2 py-0.5 rounded-md border border-indigo-200 dark:border-indigo-800/50 transition-colors print:hidden"
-                    >
-                      {viewMode === "acceptance" ? `⇄ ${t.splitViewShort}` : `⤢ ${t.singleViewShort}`}
-                    </button>
-                    <span className="text-[10px] font-bold text-slate-600 dark:text-slate-300 bg-slate-200 dark:bg-slate-800 px-2 py-0.5 rounded-md border border-slate-300 dark:border-white/10">
-                      ID: {job.acceptance_file_id}
-                    </span>
-                  </div>
+            <div className="px-4 py-2.5 border-b border-slate-200 dark:border-white/10 bg-slate-100 dark:bg-[#12131c] min-h-[68px] flex flex-col justify-between">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center space-x-2 min-w-0">
+                  <span className="w-2 h-2 rounded-full bg-indigo-500 shrink-0"></span>
+                  <h3 className="text-xs font-black text-brand-cobalt dark:text-white uppercase tracking-wider truncate">
+                    {t.acceptanceVideo}
+                  </h3>
                 </div>
-                <div className="flex items-center mt-1 space-x-2">
-                  <p className="text-[11px] text-slate-600 dark:text-slate-300 font-semibold truncate min-w-0" title={job.acceptance_file?.original_name || job.acceptance_file?.filename || ''}>
+                <div className="flex items-center space-x-1.5 shrink-0">
+                  <button
+                    type="button"
+                    data-testid="card-toggle-single-acceptance"
+                    onClick={() =>
+                      handleViewModeChange(viewMode === "acceptance" ? "split" : "acceptance")
+                    }
+                    title={
+                      viewMode === "acceptance"
+                        ? t.switchToSplitView
+                        : t.switchToSingleAcceptance
+                    }
+                    className="whitespace-nowrap shrink-0 text-[10px] font-black text-indigo-700 dark:text-cyan-300 bg-indigo-50 dark:bg-indigo-950/60 hover:bg-indigo-100 dark:hover:bg-indigo-900/60 px-2 py-0.5 rounded-md border border-indigo-200 dark:border-indigo-800/50 transition-colors print:hidden"
+                  >
+                    {viewMode === "acceptance" ? `⇄ ${t.splitViewShort}` : `⤢ ${t.singleViewShort}`}
+                  </button>
+                  <span className="whitespace-nowrap shrink-0 text-[10px] font-bold text-slate-600 dark:text-slate-300 bg-slate-200 dark:bg-slate-800 px-2 py-0.5 rounded-md border border-slate-300 dark:border-white/10">
+                    ID: {job.acceptance_file_id}
+                  </span>
+                </div>
+              </div>
+              <div className="flex items-center space-x-2 mt-1 min-h-[24px]">
+                <div className="flex items-center space-x-2 flex-grow min-w-0">
+                  <p className="text-[11px] text-slate-600 dark:text-slate-300 font-semibold truncate" title={job.acceptance_file?.original_name || job.acceptance_file?.filename || ''}>
                     {job.acceptance_file?.original_name || job.acceptance_file?.filename || 'Loading...'}
                   </p>
                   {job.acceptance_file?.width && job.acceptance_file?.height && (
@@ -1979,83 +1979,81 @@ const VideoComparison: React.FC<VideoComparisonProps> = ({ job, onJobReanalyzed,
               !isSingleVideoJob && viewMode === "split" ? "lg:rounded-l-none" : ""
             } shadow-xl border border-slate-200 dark:border-white/10 overflow-hidden transition-colors`}
           >
-            <div className="px-4 py-2.5 border-b border-slate-200 dark:border-white/10 bg-slate-100 dark:bg-[#12131c]">
-              <div className="flex flex-col">
-                <div className="flex items-center justify-between">
-                  <div className="flex items-center space-x-2">
-                    <span className="w-2 h-2 rounded-full bg-indigo-500"></span>
-                    <h3 className="text-xs font-black text-brand-cobalt dark:text-white uppercase tracking-wider">
-                      {isSingleVideoJob ? t.videoFileToInspect : t.emissionVideo}
-                    </h3>
+            <div className="px-4 py-2.5 border-b border-slate-200 dark:border-white/10 bg-slate-100 dark:bg-[#12131c] min-h-[68px] flex flex-col justify-between">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center space-x-2 min-w-0">
+                  <span className="w-2 h-2 rounded-full bg-indigo-500 shrink-0"></span>
+                  <h3 className="text-xs font-black text-brand-cobalt dark:text-white uppercase tracking-wider truncate">
+                    {isSingleVideoJob ? t.videoFileToInspect : t.emissionVideo}
+                  </h3>
+                </div>
+                <div className="flex items-center space-x-1.5 shrink-0">
+                  {!isSingleVideoJob && (
+                    <button
+                      type="button"
+                      data-testid="card-toggle-single-emission"
+                      onClick={() =>
+                        handleViewModeChange(viewMode === "emission" ? "split" : "emission")
+                      }
+                      title={
+                        viewMode === "emission"
+                          ? t.switchToSplitView
+                          : t.switchToSingleEmission
+                      }
+                      className="whitespace-nowrap shrink-0 text-[10px] font-black text-indigo-700 dark:text-cyan-300 bg-indigo-50 dark:bg-indigo-950/60 hover:bg-indigo-100 dark:hover:bg-indigo-900/60 px-2 py-0.5 rounded-md border border-indigo-200 dark:border-indigo-800/50 transition-colors print:hidden"
+                    >
+                      {viewMode === "emission" ? `⇄ ${t.splitViewShort}` : `⤢ ${t.singleViewShort}`}
+                    </button>
+                  )}
+                  <span className="whitespace-nowrap shrink-0 text-[10px] font-bold text-slate-600 dark:text-slate-300 bg-slate-200 dark:bg-slate-800 px-2 py-0.5 rounded-md border border-slate-300 dark:border-white/10">
+                    ID: {job.emission_file_id}
+                  </span>
+                </div>
+              </div>
+              <div className="flex items-center space-x-2 mt-1 min-h-[24px]">
+                  <div className="flex items-center space-x-2 flex-grow min-w-0">
+                    <p className="text-[11px] text-slate-600 dark:text-slate-300 font-semibold truncate" title={job.emission_file?.original_name || job.emission_file?.filename || ''}>
+                    {job.emission_file?.original_name || job.emission_file?.filename || 'Loading...'}
+                    </p>
+                    {job.emission_file?.width && job.emission_file?.height && (
+                        <span className="flex-shrink-0 inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-bold bg-slate-200 dark:bg-slate-800 text-slate-700 dark:text-slate-300">
+                        {job.emission_file.width}x{job.emission_file.height}
+                        </span>
+                    )}
                   </div>
-                  <div className="flex items-center space-x-1.5">
-                    {!isSingleVideoJob && (
+
+                  {/* Safe Zones Toggle */}
+                  {results?.spec_qa_report?.safe_zones && results.spec_qa_report.safe_zones.length > 0 && (
                       <button
-                        type="button"
-                        data-testid="card-toggle-single-emission"
-                        onClick={() =>
-                          handleViewModeChange(viewMode === "emission" ? "split" : "emission")
-                        }
-                        title={
-                          viewMode === "emission"
-                            ? t.switchToSplitView
-                            : t.switchToSingleEmission
-                        }
-                        className="text-[10px] font-black text-indigo-700 dark:text-cyan-300 bg-indigo-50 dark:bg-indigo-950/60 hover:bg-indigo-100 dark:hover:bg-indigo-900/60 px-2 py-0.5 rounded-md border border-indigo-200 dark:border-indigo-800/50 transition-colors print:hidden"
+                          type="button"
+                          onClick={() => setShowSafeZones(!showSafeZones)}
+                          className={`whitespace-nowrap shrink-0 flex items-center space-x-1 px-2.5 py-0.5 rounded-lg text-xs font-bold transition-all ${
+                              showSafeZones
+                              ? 'bg-cyan-600 text-white shadow-md'
+                              : 'bg-slate-200 dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-300 dark:hover:bg-slate-700'
+                          }`}
+                          title="Pokaż/ukryj strefy bezpieczne (Safe Zones)"
                       >
-                        {viewMode === "emission" ? `⇄ ${t.splitViewShort}` : `⤢ ${t.singleViewShort}`}
+                          {showSafeZones ? <EyeIcon className="w-3.5 h-3.5 shrink-0" /> : <EyeSlashIcon className="w-3.5 h-3.5 shrink-0" />}
+                          <span>Safe Zones</span>
                       </button>
-                    )}
-                    <span className="text-[10px] font-bold text-slate-600 dark:text-slate-300 bg-slate-200 dark:bg-slate-800 px-2 py-0.5 rounded-md border border-slate-300 dark:border-white/10">
-                      ID: {job.emission_file_id}
-                    </span>
-                  </div>
-                </div>
-                <div className="flex items-center space-x-2 mt-1">
-                    <div className="flex items-center space-x-2 flex-grow min-w-0">
-                      <p className="text-[11px] text-slate-600 dark:text-slate-300 font-semibold truncate" title={job.emission_file?.original_name || job.emission_file?.filename || ''}>
-                      {job.emission_file?.original_name || job.emission_file?.filename || 'Loading...'}
-                      </p>
-                      {job.emission_file?.width && job.emission_file?.height && (
-                          <span className="flex-shrink-0 inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-bold bg-slate-200 dark:bg-slate-800 text-slate-700 dark:text-slate-300">
-                          {job.emission_file.width}x{job.emission_file.height}
-                          </span>
-                      )}
-                    </div>
+                  )}
 
-                    {/* Safe Zones Toggle */}
-                    {results?.spec_qa_report?.safe_zones && results.spec_qa_report.safe_zones.length > 0 && (
-                        <button
-                            type="button"
-                            onClick={() => setShowSafeZones(!showSafeZones)}
-                            className={`flex items-center space-x-1 px-2.5 py-0.5 rounded-lg text-xs font-bold transition-all ${
-                                showSafeZones
-                                ? 'bg-cyan-600 text-white shadow-md'
-                                : 'bg-slate-200 dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-300 dark:hover:bg-slate-700'
-                            }`}
-                            title="Pokaż/ukryj strefy bezpieczne (Safe Zones)"
-                        >
-                            {showSafeZones ? <EyeIcon className="w-3.5 h-3.5" /> : <EyeSlashIcon className="w-3.5 h-3.5" />}
-                            <span>Safe Zones</span>
-                        </button>
-                    )}
-
-                    {/* Heatmap Toggle */}
-                    {results?.overall_result?.report_data?.video?.diff_frames && (
-                        <button
-                            onClick={() => setShowHeatmap(!showHeatmap)}
-                            className={`flex items-center space-x-1 px-2.5 py-0.5 rounded-lg text-xs font-bold transition-all ${
-                                showHeatmap
-                                ? 'bg-indigo-600 text-white shadow-md'
-                                : 'bg-slate-200 dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-300 dark:hover:bg-slate-700'
-                            }`}
-                            title="Toggle Visual Difference Overlay (Heatmap)"
-                        >
-                            {showHeatmap ? <EyeIcon className="w-3.5 h-3.5" /> : <EyeSlashIcon className="w-3.5 h-3.5" />}
-                            <span>Heatmap</span>
-                        </button>
-                    )}
-                </div>
+                  {/* Heatmap Toggle */}
+                  {results?.overall_result?.report_data?.video?.diff_frames && (
+                      <button
+                          onClick={() => setShowHeatmap(!showHeatmap)}
+                          className={`whitespace-nowrap shrink-0 flex items-center space-x-1 px-2.5 py-0.5 rounded-lg text-xs font-bold transition-all ${
+                              showHeatmap
+                              ? 'bg-indigo-600 text-white shadow-md'
+                              : 'bg-slate-200 dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-300 dark:hover:bg-slate-700'
+                          }`}
+                          title="Toggle Visual Difference Overlay (Heatmap)"
+                      >
+                          {showHeatmap ? <EyeIcon className="w-3.5 h-3.5 shrink-0" /> : <EyeSlashIcon className="w-3.5 h-3.5 shrink-0" />}
+                          <span>Heatmap</span>
+                      </button>
+                  )}
               </div>
             </div>
             <div className="p-2">
