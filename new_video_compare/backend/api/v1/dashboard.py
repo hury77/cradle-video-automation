@@ -49,6 +49,92 @@ class ChartRange(str, Enum):
     DAY_90 = "90d"
     ALL = "all"
 
+
+INVALID_PUBLISHER_VALUES = {"", "n/a", "none", "unknown"}
+
+
+def _resolve_client_name(job: ComparisonJob) -> Optional[str]:
+    """Resolve client name from dedicated field or job_name heuristics."""
+    if not job.job_name:
+        return None
+    if getattr(job, "client_name", None):
+        return job.client_name
+
+    display_name = job.job_name
+    if display_name.startswith("Auto-Compare "):
+        display_name = display_name.replace("Auto-Compare ", "", 1)
+
+    normalized_name = display_name.replace("_", " ").replace("-", " ")
+    parts = normalized_name.split()
+    client_name = parts[0] if parts else "Unknown"
+
+    known_clients = ["Electrolux", "Philips", "Bridgestone", "Nivea", "Loreal"]
+    for known in known_clients:
+        if known.lower() in job.job_name.lower():
+            return known
+    return client_name
+
+
+def _resolve_publisher_name(job: ComparisonJob) -> Optional[str]:
+    """Resolve publisher name from job.publisher or processing_config metadata, ignoring placeholders."""
+    raw_pub = getattr(job, "publisher", None)
+    if isinstance(raw_pub, str):
+        cleaned = raw_pub.strip()
+        if cleaned.lower() not in INVALID_PUBLISHER_VALUES:
+            return cleaned
+
+    cfg = getattr(job, "processing_config", None)
+    if isinstance(cfg, dict):
+        meta = cfg.get("cradle_spec_metadata")
+        if isinstance(meta, dict):
+            title = meta.get("publisher_title")
+            if isinstance(title, str):
+                cleaned = title.strip()
+                if cleaned.lower() not in INVALID_PUBLISHER_VALUES:
+                    return cleaned
+    return None
+
+
+def _build_entity_trends(
+    jobs: List[ComparisonJob],
+    labels: List[str],
+    is_monthly: bool,
+    resolver,
+    top_n: int = 5,
+) -> Dict[str, Any]:
+    """Build per-entity time-series aligned to chart_data labels for top N entities in range."""
+    label_index = {lbl: idx for idx, lbl in enumerate(labels)}
+    entity_counts: Dict[str, List[int]] = {}
+    entity_totals: Dict[str, int] = {}
+    fmt = "%Y-%m" if is_monthly else "%Y-%m-%d"
+
+    for job in jobs:
+        created_at = getattr(job, "created_at", None)
+        if not created_at:
+            continue
+        bucket = created_at.strftime(fmt)
+        idx = label_index.get(bucket)
+        if idx is None:
+            continue
+        name = resolver(job)
+        if not name:
+            continue
+        if name not in entity_counts:
+            entity_counts[name] = [0] * len(labels)
+            entity_totals[name] = 0
+        entity_counts[name][idx] += 1
+        entity_totals[name] += 1
+
+    top_names = sorted(
+        entity_totals.keys(),
+        key=lambda k: (-entity_totals[k], k.lower()),
+    )[:top_n]
+
+    return {
+        "labels": labels,
+        "series": [{"name": name, "data": entity_counts[name]} for name in top_names],
+    }
+
 @router.get("/stats")
 async def get_dashboard_stats(range: ChartRange = ChartRange.ALL, db: Session = Depends(get_db)) -> Dict[str, Any]:
     """Get advanced dashboard statistics"""
@@ -139,53 +225,57 @@ async def get_dashboard_stats(range: ChartRange = ChartRange.ALL, db: Session = 
                 "count": 0
             })
     
-    # 3. Client Breakdown & Formatting
-    # Assuming Job Name format: "Client - Campaign - ..." or just parsing logic
-    # Examples: "Electrolux_Video..." or simple naming. 
-    # For now, we'll try to guess Client from the first word or segment.
-    
+    # 3. Client & Publisher Breakdown
     all_jobs = total_query.all()
-    clients = {}
-    
+    clients: Dict[str, Dict[str, int]] = {}
+    publishers: Dict[str, Dict[str, int]] = {}
+    unassigned_publisher_jobs = 0
+
     for job in all_jobs:
-        if not job.job_name: continue
-        
-        # 1. Use dedicated client_name field if available
-        if getattr(job, "client_name", None):
-            client_name = job.client_name
+        client_name = _resolve_client_name(job)
+        if client_name:
+            if client_name not in clients:
+                clients[client_name] = {"total": 0, "failed": 0, "completed": 0}
+            clients[client_name]["total"] += 1
+            if job.status == JobStatus.COMPLETED:
+                clients[client_name]["completed"] += 1
+            elif job.status == JobStatus.FAILED:
+                clients[client_name]["failed"] += 1
+
+        publisher_name = _resolve_publisher_name(job)
+        if publisher_name is None:
+            unassigned_publisher_jobs += 1
         else:
-            # 2. Fallback to heuristic from job_name
-            # If it's an automated job, skip the "Auto-Compare" prefix
-            display_name = job.job_name
-            if display_name.startswith("Auto-Compare "):
-                display_name = display_name.replace("Auto-Compare ", "", 1)
-            
-            normalized_name = display_name.replace("_", " ").replace("-", " ")
-            parts = normalized_name.split()
-            client_name = parts[0] if parts else "Unknown"
-            
-            # 3. Known clients fallback
-            known_clients = ["Electrolux", "Philips", "Bridgestone", "Nivea", "Loreal"]
-            for known in known_clients:
-                if known.lower() in job.job_name.lower():
-                    client_name = known
-                    break
-                
-        if client_name not in clients:
-            clients[client_name] = {"total": 0, "failed": 0, "completed": 0}
-            
-        clients[client_name]["total"] += 1
-        if job.status == JobStatus.COMPLETED:
-            clients[client_name]["completed"] += 1
-        elif job.status == JobStatus.FAILED:
-            clients[client_name]["failed"] += 1
-            
-    # Sort clients by total jobs desc
+            if publisher_name not in publishers:
+                publishers[publisher_name] = {"total": 0, "failed": 0, "completed": 0}
+            publishers[publisher_name]["total"] += 1
+            if job.status == JobStatus.COMPLETED:
+                publishers[publisher_name]["completed"] += 1
+            elif job.status == JobStatus.FAILED:
+                publishers[publisher_name]["failed"] += 1
+
+    # Sort clients and publishers by total jobs desc (Top 10)
     sorted_clients = sorted(
-        [{"name": k, **v} for k, v in clients.items()], 
-        key=lambda x: x["total"], 
-        reverse=True
-    )[:10] # Top 10
+        [{"name": k, **v} for k, v in clients.items()],
+        key=lambda x: x["total"],
+        reverse=True,
+    )[:10]
+
+    sorted_publishers = sorted(
+        [{"name": k, **v} for k, v in publishers.items()],
+        key=lambda x: x["total"],
+        reverse=True,
+    )[:10]
+
+    # 3b. Time series for Top 5 clients and Top 5 publishers in the selected range
+    chart_labels = [item["date"] for item in chart_data]
+    is_monthly_range = range == ChartRange.ALL
+    client_trends = _build_entity_trends(
+        all_jobs, chart_labels, is_monthly_range, _resolve_client_name, top_n=5
+    )
+    publisher_trends = _build_entity_trends(
+        all_jobs, chart_labels, is_monthly_range, _resolve_publisher_name, top_n=5
+    )
     
     # Storage Stats (Existing logic)
     files = db.query(File).all()
@@ -240,6 +330,10 @@ async def get_dashboard_stats(range: ChartRange = ChartRange.ALL, db: Session = 
             "pending": processing
         },
         "clients": sorted_clients,
+        "publishers": sorted_publishers,
+        "unassigned_publisher_jobs": unassigned_publisher_jobs,
+        "client_trends": client_trends,
+        "publisher_trends": publisher_trends,
         "storage": {
             "total_size_gb": round(total_size_bytes / (1024**3), 2),
             "file_count": len(files),

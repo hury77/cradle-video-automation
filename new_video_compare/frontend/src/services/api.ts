@@ -97,6 +97,16 @@ export interface ClientStats {
   failed: number;
 }
 
+export interface EntityTrendSeries {
+  name: string;
+  data: number[];
+}
+
+export interface EntityTrends {
+  labels: string[];
+  series: EntityTrendSeries[];
+}
+
 export interface DashboardStats {
   kpi: KPIStats;
   chart_data: Array<{ date: string; count: number }>;
@@ -106,6 +116,10 @@ export interface DashboardStats {
     pending: number;
   };
   clients: ClientStats[];
+  publishers?: ClientStats[];
+  unassigned_publisher_jobs?: number;
+  client_trends?: EntityTrends;
+  publisher_trends?: EntityTrends;
   storage: {
     total_size_gb: number;
     file_count: number;

@@ -87,6 +87,8 @@ const Dashboard: React.FC<DashboardProps> = ({ onSelectJob, viewMode, lang = "PL
   
   // Filters
   const [chartRange, setChartRange] = useState<string>("all");
+  const [entityMode, setEntityMode] = useState<"client" | "publisher">("client");
+  const [selectedEntity, setSelectedEntity] = useState<string | null>(null);
   const [statusFilter, setStatusFilter] = useState<string>("");
   const [cradleIdFilter, setCradleIdFilter] = useState<string>("");
   const [clientFilter, setClientFilter] = useState<string>("");
@@ -264,6 +266,81 @@ const Dashboard: React.FC<DashboardProps> = ({ onSelectJob, viewMode, lang = "PL
 
   // View: Stats (Dashboard)
   if (viewMode === 'stats') {
+      const TREND_PALETTE = [
+        { border: '#4960E6', bg: 'rgba(73, 96, 230, 0.12)' },
+        { border: '#10B981', bg: 'rgba(16, 185, 129, 0.12)' },
+        { border: '#F59E0B', bg: 'rgba(245, 158, 11, 0.12)' },
+        { border: '#EC4899', bg: 'rgba(236, 72, 153, 0.12)' },
+        { border: '#06B6D4', bg: 'rgba(6, 182, 212, 0.12)' },
+      ];
+
+      const formatChartLabel = (rawDate: string) => {
+        if (rawDate.length === 7) {
+          const [y, m] = rawDate.split('-');
+          const date = new Date(parseInt(y, 10), parseInt(m, 10) - 1, 1);
+          return date.toLocaleDateString(undefined, { month: 'short', year: 'numeric' });
+        }
+        const dateStr = rawDate.endsWith('Z') || rawDate.includes('+') ? rawDate : `${rawDate}Z`;
+        const date = new Date(dateStr);
+        return date.toLocaleDateString(undefined, { weekday: 'short', day: 'numeric' });
+      };
+
+      const handleEntityModeChange = (mode: "client" | "publisher") => {
+        setEntityMode(mode);
+        setSelectedEntity(null);
+      };
+
+      const handleChartRangeChange = (nextRange: string) => {
+        setChartRange(nextRange);
+        setSelectedEntity(null);
+      };
+
+      const activeTrends = entityMode === 'client'
+        ? dashboardStats?.client_trends
+        : dashboardStats?.publisher_trends;
+      const allSeries = activeTrends?.series || [];
+      const hasTrendSeries = allSeries.length > 0;
+      const visibleSeries = selectedEntity
+        ? allSeries.filter(s => s.name === selectedEntity)
+        : allSeries;
+
+      const tableRows = (entityMode === 'client'
+        ? dashboardStats?.clients
+        : dashboardStats?.publishers) || [];
+
+      const renderEntitySwitch = (testIdPrefix: string) => (
+        <div
+          className="inline-flex bg-slate-100 dark:bg-[#12131c] p-0.5 rounded-lg border border-slate-200 dark:border-white/10"
+          role="group"
+          aria-label="Entity mode"
+        >
+          <button
+            type="button"
+            data-testid={`${testIdPrefix}-clients`}
+            onClick={() => handleEntityModeChange("client")}
+            className={`px-2.5 py-1 text-xs font-bold rounded-md transition-all ${
+              entityMode === "client"
+                ? "bg-gradient-to-r from-[#350F9C] to-[#4960E6] text-white shadow-sm"
+                : "text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white"
+            }`}
+          >
+            {t.statsModeClients}
+          </button>
+          <button
+            type="button"
+            data-testid={`${testIdPrefix}-publishers`}
+            onClick={() => handleEntityModeChange("publisher")}
+            className={`px-2.5 py-1 text-xs font-bold rounded-md transition-all ${
+              entityMode === "publisher"
+                ? "bg-gradient-to-r from-[#350F9C] to-[#4960E6] text-white shadow-sm"
+                : "text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white"
+            }`}
+          >
+            {t.statsModePublishers}
+          </button>
+        </div>
+      );
+
       return (
         <div className="min-h-screen bg-slate-50 dark:bg-[#0d0e15] text-slate-900 dark:text-slate-100 p-6 transition-colors">
           <div className="max-w-[1600px] mx-auto">
@@ -357,41 +434,109 @@ const Dashboard: React.FC<DashboardProps> = ({ onSelectJob, viewMode, lang = "PL
             </div>
     
             <div className="grid grid-cols-1 lg:grid-cols-3 gap-8 mb-8">
-                {/* Trend Chart (Last 7 Days) */}
+                {/* Trend Chart */}
                 <div className="lg:col-span-2 bg-white dark:bg-[#161824] rounded-2xl shadow-lg border border-slate-200 dark:border-white/10 p-6 transition-colors">
-                     <div className="flex items-center justify-between mb-6">
-                        <div className="flex items-center gap-2">
+                     <div className="flex flex-wrap items-center justify-between gap-3 mb-6">
+                        <div className="flex items-center gap-2 flex-wrap">
                            <ChartBarIcon className="w-5 h-5 text-slate-400" />
-                           <h3 className="font-extrabold text-slate-900 dark:text-white">
-                              Job Trend {chartRange === 'all' ? '(All Time)' : `(Last ${chartRange.replace('d', '')} Days)`}
+                           <h3 className="font-extrabold text-slate-900 dark:text-white" data-testid="job-trend-heading">
+                              {entityMode === 'client' ? t.statsJobTrendClients : t.statsJobTrendPublishers}{' '}
+                              {chartRange === 'all' ? `(${t.statsRangeAll})` : `(${chartRange.replace('d', '')}d)`}
                            </h3>
+                           {selectedEntity && (
+                             <button
+                               type="button"
+                               onClick={() => setSelectedEntity(null)}
+                               className="inline-flex items-center gap-1 px-2 py-0.5 text-xs font-bold rounded-full bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-500/40 hover:bg-indigo-100"
+                             >
+                               <span>{selectedEntity}</span>
+                               <span aria-hidden="true">×</span>
+                             </button>
+                           )}
                         </div>
-                        <select 
-                           value={chartRange}
-                           onChange={(e) => setChartRange(e.target.value)}
-                           className="text-xs font-bold bg-slate-50 dark:bg-[#12131c] border border-slate-200 dark:border-white/10 rounded-lg px-2.5 py-1 text-slate-700 dark:text-slate-200 focus:ring-0 shadow-sm"
-                        >
-                           <option value="7d">Last 7 Days</option>
-                           <option value="30d">Last 30 Days</option>
-                           <option value="90d">Last 90 Days</option>
-                           <option value="all">All Time</option>
-                        </select>
+                        <div className="flex items-center gap-2">
+                           {renderEntitySwitch("trend-toggle")}
+                           <select
+                              aria-label="Chart range"
+                              value={chartRange}
+                              onChange={(e) => handleChartRangeChange(e.target.value)}
+                              className="text-xs font-bold bg-slate-50 dark:bg-[#12131c] border border-slate-200 dark:border-white/10 rounded-lg px-2.5 py-1 text-slate-700 dark:text-slate-200 focus:ring-0 shadow-sm"
+                           >
+                              <option value="7d">{t.statsRange7d}</option>
+                              <option value="30d">{t.statsRange30d}</option>
+                              <option value="90d">{t.statsRange90d}</option>
+                              <option value="all">{t.statsRangeAll}</option>
+                           </select>
+                        </div>
                      </div>
                      <div className="h-64 w-full">
-                        {dashboardStats?.chart_data ? (
+                        {hasTrendSeries ? (
                             <Line
                                 data={{
-                                    labels: dashboardStats.chart_data.map(d => {
-                                        if (d.date.length === 7) {
-                                            // YYYY-MM
-                                            const [y, m] = d.date.split('-');
-                                            const date = new Date(parseInt(y), parseInt(m) - 1, 1);
-                                            return date.toLocaleDateString(undefined, { month: 'short', year: 'numeric' });
+                                    labels: (activeTrends?.labels || []).map(formatChartLabel),
+                                    datasets: (visibleSeries.length > 0 ? visibleSeries : allSeries).map((seriesItem) => {
+                                        const originalIndex = allSeries.findIndex(s => s.name === seriesItem.name);
+                                        const color = TREND_PALETTE[(originalIndex >= 0 ? originalIndex : 0) % TREND_PALETTE.length];
+                                        return {
+                                            label: seriesItem.name,
+                                            data: seriesItem.data,
+                                            borderColor: color.border,
+                                            backgroundColor: color.bg,
+                                            tension: 0.3,
+                                            fill: visibleSeries.length === 1,
+                                        };
+                                    })
+                                }}
+                                options={{
+                                    responsive: true,
+                                    maintainAspectRatio: false,
+                                    plugins: {
+                                        legend: {
+                                            display: true,
+                                            position: 'bottom' as const,
+                                            labels: {
+                                                color: theme === "dark" ? '#cbd5e1' : '#334155',
+                                                boxWidth: 12,
+                                                font: { size: 11, weight: 'bold' as const }
+                                            }
+                                        },
+                                        tooltip: {
+                                            mode: 'index',
+                                            intersect: false,
                                         }
-                                        const dateStr = d.date.endsWith('Z') || d.date.includes('+') ? d.date : `${d.date}Z`;
-                                        const date = new Date(dateStr);
-                                        return date.toLocaleDateString(undefined, { weekday: 'short', day: 'numeric' });
-                                    }),
+                                    },
+                                    scales: {
+                                        y: {
+                                            beginAtZero: true,
+                                            grid: { color: theme === "dark" ? 'rgba(255,255,255,0.05)' : '#f3f4f6' },
+                                            ticks: { precision: 0, color: theme === "dark" ? '#94a3b8' : '#64748b' }
+                                        },
+                                        x: {
+                                            grid: { display: false },
+                                            ticks: { color: theme === "dark" ? '#94a3b8' : '#64748b' }
+                                        }
+                                    }
+                                }}
+                            />
+                        ) : entityMode === 'publisher' && dashboardStats ? (
+                            <div className="h-full flex flex-col items-center justify-center gap-3 text-center px-4" data-testid="publisher-trends-empty">
+                                <p className="text-slate-500 dark:text-slate-400 text-sm font-bold">
+                                    {t.statsNoPublisherTrends}
+                                </p>
+                                {chartRange !== 'all' && (
+                                    <button
+                                        type="button"
+                                        onClick={() => handleChartRangeChange('all')}
+                                        className="px-3 py-1.5 text-xs font-bold rounded-lg bg-gradient-to-r from-[#350F9C] to-[#4960E6] text-white shadow-sm hover:opacity-90 transition-opacity"
+                                    >
+                                        {t.statsSwitchToAllTime}
+                                    </button>
+                                )}
+                            </div>
+                        ) : dashboardStats?.chart_data ? (
+                            <Line
+                                data={{
+                                    labels: dashboardStats.chart_data.map(d => formatChartLabel(d.date)),
                                     datasets: [
                                         {
                                             label: 'Jobs Processed',
@@ -407,7 +552,7 @@ const Dashboard: React.FC<DashboardProps> = ({ onSelectJob, viewMode, lang = "PL
                                     responsive: true,
                                     maintainAspectRatio: false,
                                     plugins: {
-                                        legend: { display: false },
+                                        legend: { display: true },
                                         tooltip: {
                                             mode: 'index',
                                             intersect: false,
@@ -479,36 +624,62 @@ const Dashboard: React.FC<DashboardProps> = ({ onSelectJob, viewMode, lang = "PL
                     </div>
                 </div>
     
-                {/* Clients Table (Top 5) */}
+                {/* Clients / Publishers Table */}
                 <div className="lg:col-span-2 bg-white dark:bg-[#161824] rounded-2xl shadow-lg border border-slate-200 dark:border-white/10 overflow-hidden transition-colors">
-                    <div className="px-6 py-4 border-b border-slate-100 dark:border-white/10 flex justify-between items-center">
+                    <div className="px-6 py-4 border-b border-slate-100 dark:border-white/10 flex flex-wrap justify-between items-center gap-3">
                          <div className="flex items-center gap-2">
                             <UserGroupIcon className="w-5 h-5 text-slate-400" />
-                            <h3 className="font-extrabold text-slate-900 dark:text-white">Top Clients (All Time)</h3>
+                            <h3 className="font-extrabold text-slate-900 dark:text-white" data-testid="entity-table-heading">
+                              {entityMode === 'client' ? t.statsTopClients : t.statsTopPublishers} ({t.statsRangeAll})
+                            </h3>
                          </div>
-                         <span className="text-xs font-bold text-slate-400">Sorted by Job Volume</span>
+                         <div className="flex items-center gap-3">
+                            {renderEntitySwitch("table-toggle")}
+                            <span className="text-xs font-bold text-slate-400 hidden sm:inline">
+                              {t.statsFilterRowHint}
+                            </span>
+                         </div>
                     </div>
                     
                     <div className="overflow-x-auto">
                         <table className="min-w-full divide-y divide-slate-100 dark:divide-white/5">
                             <thead className="bg-slate-50 dark:bg-slate-800/80">
                                 <tr>
-                                    <th className="px-6 py-3 text-left text-xs font-extrabold text-slate-500 dark:text-slate-400 uppercase">Client</th>
-                                    <th className="px-6 py-3 text-left text-xs font-extrabold text-slate-500 dark:text-slate-400 uppercase">Total Jobs</th>
-                                    <th className="px-6 py-3 text-left text-xs font-extrabold text-slate-500 dark:text-slate-400 uppercase">Completed</th>
-                                    <th className="px-6 py-3 text-left text-xs font-extrabold text-slate-500 dark:text-slate-400 uppercase">Failed</th>
-                                    <th className="px-6 py-3 text-left text-xs font-extrabold text-slate-500 dark:text-slate-400 uppercase">Reliability</th>
+                                    <th className="px-6 py-3 text-left text-xs font-extrabold text-slate-500 dark:text-slate-400 uppercase">
+                                      {entityMode === 'client' ? t.statsColClient : t.statsColPublisher}
+                                    </th>
+                                    <th className="px-6 py-3 text-left text-xs font-extrabold text-slate-500 dark:text-slate-400 uppercase">{t.statsColTotalJobs}</th>
+                                    <th className="px-6 py-3 text-left text-xs font-extrabold text-slate-500 dark:text-slate-400 uppercase">{t.statsColCompleted}</th>
+                                    <th className="px-6 py-3 text-left text-xs font-extrabold text-slate-500 dark:text-slate-400 uppercase">{t.statsColFailed}</th>
+                                    <th className="px-6 py-3 text-left text-xs font-extrabold text-slate-500 dark:text-slate-400 uppercase">{t.statsColReliability}</th>
                                 </tr>
                             </thead>
                             <tbody className="bg-white dark:bg-[#161824] divide-y divide-slate-100 dark:divide-white/5">
-                                {dashboardStats?.clients.slice(0, 5).map((client, i) => {
-                                    const reliability = client.total > 0 ? Math.round((client.completed / client.total) * 100) : 0;
+                                {tableRows.slice(0, 10).map((entity) => {
+                                    const reliability = entity.total > 0 ? Math.round((entity.completed / entity.total) * 100) : 0;
+                                    const isSelected = selectedEntity === entity.name;
                                     return (
-                                        <tr key={client.name} className="hover:bg-slate-50 dark:hover:bg-slate-800/40">
-                                            <td className="px-6 py-3 text-sm font-bold text-slate-900 dark:text-white">{client.name}</td>
-                                            <td className="px-6 py-3 text-sm font-bold text-slate-500">{client.total}</td>
-                                            <td className="px-6 py-3 text-sm font-bold text-emerald-600">{client.completed}</td>
-                                            <td className="px-6 py-3 text-sm font-bold text-rose-600">{client.failed}</td>
+                                        <tr
+                                          key={entity.name}
+                                          data-testid={`entity-row-${entity.name}`}
+                                          onClick={() => setSelectedEntity(prev => prev === entity.name ? null : entity.name)}
+                                          className={`cursor-pointer transition-colors ${
+                                            isSelected
+                                              ? 'bg-indigo-50/80 dark:bg-indigo-950/40'
+                                              : 'hover:bg-slate-50 dark:hover:bg-slate-800/40'
+                                          }`}
+                                        >
+                                            <td className="px-6 py-3 text-sm font-bold text-slate-900 dark:text-white flex items-center gap-2">
+                                              <span>{entity.name}</span>
+                                              {isSelected && (
+                                                <span className="text-[10px] font-extrabold uppercase px-1.5 py-0.5 rounded bg-indigo-100 dark:bg-indigo-900 text-indigo-700 dark:text-indigo-300">
+                                                  Filtered
+                                                </span>
+                                              )}
+                                            </td>
+                                            <td className="px-6 py-3 text-sm font-bold text-slate-500">{entity.total}</td>
+                                            <td className="px-6 py-3 text-sm font-bold text-emerald-600">{entity.completed}</td>
+                                            <td className="px-6 py-3 text-sm font-bold text-rose-600">{entity.failed}</td>
                                             <td className="px-6 py-3 whitespace-nowrap">
                                                 <div className="flex items-center gap-2">
                                                     <div className="w-16 bg-slate-100 dark:bg-slate-700 rounded-full h-1.5">
@@ -520,14 +691,21 @@ const Dashboard: React.FC<DashboardProps> = ({ onSelectJob, viewMode, lang = "PL
                                         </tr>
                                     )
                                 })}
-                                {!dashboardStats?.clients.length && (
+                                {!tableRows.length && (
                                     <tr>
-                                        <td colSpan={5} className="px-6 py-4 text-center text-sm font-bold text-slate-500">No client data available</td>
+                                        <td colSpan={5} className="px-6 py-4 text-center text-sm font-bold text-slate-500">
+                                          {entityMode === 'client' ? t.statsNoClientData : t.statsNoPublisherData}
+                                        </td>
                                     </tr>
                                 )}
                             </tbody>
                         </table>
                     </div>
+                    {entityMode === 'publisher' && (dashboardStats?.unassigned_publisher_jobs ?? 0) > 0 && (
+                        <div className="px-6 py-3 border-t border-slate-100 dark:border-white/10 bg-slate-50/70 dark:bg-slate-800/40 text-xs font-bold text-slate-500 dark:text-slate-400" data-testid="unassigned-publishers-info">
+                            {t.statsUnassignedPublishers} <span className="text-slate-900 dark:text-white">{dashboardStats?.unassigned_publisher_jobs}</span>
+                        </div>
+                    )}
                 </div>
                 
                 {/* System Logs (Recent 10) */}

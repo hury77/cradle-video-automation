@@ -50,7 +50,15 @@ class TestDashboardTrends(unittest.IsolatedAsyncioTestCase):
         self.db.close()
         Base.metadata.drop_all(bind=self.engine)
 
-    def insert_job(self, created_at, status=JobStatus.COMPLETED):
+    def insert_job(
+        self,
+        created_at,
+        status=JobStatus.COMPLETED,
+        job_name="test_job",
+        client_name=None,
+        publisher=None,
+        processing_config=None,
+    ):
         uid = str(uuid.uuid4())
         f1 = File(filename=f"f1_{uid}.mp4", original_name=f"f1_{uid}.mp4", file_path=f"f1_{uid}", file_size=10, file_type=FileType.ACCEPTANCE, file_format=FileFormat.MP4)
         f2 = File(filename=f"f2_{uid}.mp4", original_name=f"f2_{uid}.mp4", file_path=f"f2_{uid}", file_size=10, file_type=FileType.EMISSION, file_format=FileFormat.MP4)
@@ -58,7 +66,10 @@ class TestDashboardTrends(unittest.IsolatedAsyncioTestCase):
         self.db.add(f2)
         self.db.commit()
         job = ComparisonJob(
-            job_name="test_job",
+            job_name=job_name,
+            client_name=client_name,
+            publisher=publisher,
+            processing_config=processing_config,
             acceptance_file_id=f1.id,
             emission_file_id=f2.id,
             status=status,
@@ -137,6 +148,59 @@ class TestDashboardTrends(unittest.IsolatedAsyncioTestCase):
             
             # Wymagane jest dokładnie JEDNO zapytanie agregujące dla wykresu (brak problemu N+1)
             self.assertEqual(len(chart_queries), 1, f"Failed for range {range_val}: Expected exactly 1 chart aggregation query, found {len(chart_queries)}")
+
+    async def test_publishers_aggregation_and_placeholders(self):
+        now = datetime.utcnow()
+        # Direct publisher field
+        self.insert_job(now, status=JobStatus.COMPLETED, client_name="ClientA", publisher="DPG Media")
+        self.insert_job(now, status=JobStatus.FAILED, client_name="ClientA", publisher="DPG Media")
+        # Fallback to processing_config.cradle_spec_metadata.publisher_title
+        self.insert_job(
+            now,
+            status=JobStatus.COMPLETED,
+            client_name="ClientB",
+            publisher=None,
+            processing_config={"cradle_spec_metadata": {"publisher_title": "TVN"}},
+        )
+        # Placeholders / empty -> counted as unassigned_publisher_jobs
+        self.insert_job(now, status=JobStatus.COMPLETED, client_name="ClientC", publisher=None)
+        self.insert_job(now, status=JobStatus.COMPLETED, client_name="ClientC", publisher="n/a")
+        self.insert_job(now, status=JobStatus.COMPLETED, client_name="ClientC", publisher="None")
+        self.insert_job(now, status=JobStatus.COMPLETED, client_name="ClientC", publisher="UNKNOWN")
+
+        response = await self.client.get("/dashboard/stats?range=7d")
+        self.assertEqual(response.status_code, 200)
+        data = response.json()
+
+        self.assertEqual(data["unassigned_publisher_jobs"], 4)
+        publishers = {p["name"]: p for p in data["publishers"]}
+        self.assertEqual(set(publishers.keys()), {"DPG Media", "TVN"})
+        self.assertEqual(publishers["DPG Media"], {"name": "DPG Media", "total": 2, "completed": 1, "failed": 1})
+        self.assertEqual(publishers["TVN"], {"name": "TVN", "total": 1, "completed": 1, "failed": 0})
+
+    async def test_client_and_publisher_trends_series(self):
+        now = datetime.utcnow()
+        d1 = now - timedelta(days=1)
+        d0 = now
+        self.insert_job(d1, client_name="Electrolux", publisher="DPG Media")
+        self.insert_job(d0, client_name="Electrolux", publisher="DPG Media")
+        self.insert_job(d0, client_name="Philips", publisher="TVN")
+
+        response = await self.client.get("/dashboard/stats?range=7d")
+        self.assertEqual(response.status_code, 200)
+        data = response.json()
+
+        expected_labels = [item["date"] for item in data["chart_data"]]
+        self.assertEqual(data["client_trends"]["labels"], expected_labels)
+        self.assertEqual(data["publisher_trends"]["labels"], expected_labels)
+
+        client_series = {s["name"]: s["data"] for s in data["client_trends"]["series"]}
+        self.assertEqual(sum(client_series["Electrolux"]), 2)
+        self.assertEqual(sum(client_series["Philips"]), 1)
+
+        pub_series = {s["name"]: s["data"] for s in data["publisher_trends"]["series"]}
+        self.assertEqual(sum(pub_series["DPG Media"]), 2)
+        self.assertEqual(sum(pub_series["TVN"]), 1)
 
 if __name__ == '__main__':
     unittest.main()
