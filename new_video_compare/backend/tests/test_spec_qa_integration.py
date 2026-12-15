@@ -1665,6 +1665,84 @@ def test_alphonso_lg_ad_solutions_profile_and_baseline_audio_review(tmp_path, mo
     assert {i["rule_id"] for i in rep_baseline_clip["failed_items"]} == {"audio.true_peak_db"}
 
 
+def test_netflix_official_spec_profile_validation_and_evaluate(tmp_path, monkeypatch):
+    from engine.schema import Domain, FactSet
+    from services import spec_qa_service
+
+    for alias in ("Netflix", "NETFLIX", "Netflix APEX", "Netflix Ads"):
+        pid, _ = spec_qa_service.infer_spec_params(
+            "netflix_spot_1920x1080_30s_emis.mp4",
+            1920,
+            1080,
+            "MP4",
+            "h264",
+            cradle_meta={"publisher_title": alias, "publisher_format_name": "netflix ctv", "dimensions": "30s_16x9"},
+        )
+        assert pid == "custom.netflix.digital"
+
+    fake_video = tmp_path / "netflix_emis.mp4"
+    fake_video.write_bytes(b"fake-mp4")
+
+    def _make_fake_extractor(lufs: float, true_peak: float, bitrate_kbps: int):
+        facts = FactSet(
+            schema_version="1.0",
+            domain=Domain.VIDEO,
+            file_extension=".mp4",
+            file_size_bytes=8,
+            facts={
+                "container.format": "mp4",
+                "video.codec": "h264",
+                "video.pix_fmt": "yuv420p",
+                "video.resolution": "1920x1080",
+                "video.aspect_ratio": "16:9",
+                "video.fps": "24000/1001",
+                "video.bitrate_kbps": bitrate_kbps,
+                "video.duration_s": 30.0,
+                "audio.present": True,
+                "audio.codec": "aac",
+                "audio.sample_rate_hz": 48000,
+                "audio.channels": 2,
+                "audio.loudness.integrated": lufs,
+                "audio.true_peak_db": true_peak,
+            },
+            raw_probe={},
+            extraction_errors=[],
+        )
+
+        class _FakeExtractor:
+            domain = Domain.VIDEO
+
+            def __init__(self, *args, **kwargs):
+                pass
+
+            def extract(self, file_path: str):
+                return facts
+
+        return _FakeExtractor
+
+    monkeypatch.setattr("domains.video.extractor.VideoExtractor", _make_fake_extractor(-24.0, -2.5, 10000))
+    rep_pass = spec_qa_service.evaluate_emission_file(
+        str(fake_video),
+        "custom.netflix.digital",
+        expected_duration_s=30.0,
+    )
+    assert rep_pass["verdict"] == "PASS"
+    assert rep_pass["source_url"] == "https://advertising.netflix.com/en-us/creative-specs"
+    assert rep_pass["profile_source_type"] == "official_spec"
+    assert len(rep_pass["safe_zones"]) == 3
+
+    monkeypatch.setattr("domains.video.extractor.VideoExtractor", _make_fake_extractor(-14.0, -1.0, 4000))
+    rep_fail = spec_qa_service.evaluate_emission_file(
+        str(fake_video),
+        "custom.netflix.digital",
+        expected_duration_s=30.0,
+    )
+    assert rep_fail["verdict"] == "FAIL"
+    failed_ids = {i["rule_id"] for i in rep_fail["failed_items"]}
+    assert {"video.bitrate_kbps", "audio.loudness.integrated", "audio.true_peak_db"} <= failed_ids
+
+
+
 
 
 
