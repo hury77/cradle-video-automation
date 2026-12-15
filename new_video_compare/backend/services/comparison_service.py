@@ -558,10 +558,10 @@ class ComparisonService:
                 "automation": 3000  # Same as HIGH
             }
             threshold_map = {
-                "low": 0.97,     # High ma 0.99, Low 0.97 dla mniejszej rygorystyczności Match Ratio
+                "low": 0.97,     # High ma 0.95, Low 0.97 dla mniejszej rygorystyczności Match Ratio
                 "medium": 0.98,
-                "high": 0.99,      # Extremely strict
-                "automation": 0.99  # Same as HIGH (User requirement)
+                "high": 0.95,
+                "automation": 0.95
             }
             
             

@@ -230,16 +230,18 @@ SENSITIVITY_THRESHOLDS = {
         "description": "Recommended balance of speed and accuracy"
     },
     "high": {
-        "ssim_min": 0.95,           # Balanced — 0.98 caused compression false-positives (matched with automation)
-        "pixel_diff_tolerance": 0.005,  # 0.5% hard-pixel tolerance (catches smallest text shifts without compression noise) (matched with automation)
+        "ssim_min": 0.82,
+        "pixel_diff_tolerance": 0.06,
+        "similarity_threshold": 0.95,
         "normalize_quality": True,     # Normalize quality before comparison
         "enable_source_separation": True,  # Demucs source separation + voiceover comparison
         "enable_whisper": True,        # Whisper transcription for VO comparison
         "description": "Critical QA, near-perfect match required"
     },
     "automation": {
-        "ssim_min": 0.95,           # Balanced — 0.98 caused compression false-positives
-        "pixel_diff_tolerance": 0.005,  # 0.5% hard-pixel tolerance (catches smallest text shifts without compression noise)
+        "ssim_min": 0.82,
+        "pixel_diff_tolerance": 0.06,
+        "similarity_threshold": 0.95,
         "normalize_quality": True,     # Normalize quality before comparison
         "enable_source_separation": True,  # Demucs source separation
         "enable_whisper": True,        # Whisper transcription for VO comparison

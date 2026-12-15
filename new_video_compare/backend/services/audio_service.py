@@ -642,6 +642,54 @@ def compare_loudness(
                     pass
 
 
+def _align_audio_aac_offset(
+    y_acc: np.ndarray,
+    y_emi: np.ndarray,
+    sr: int = 22050,
+    max_offset_ms: float = 100.0,
+) -> tuple[np.ndarray, np.ndarray, int]:
+    """
+    Align two 1D audio arrays within +-max_offset_ms using FFT cross-correlation
+    to compensate for AAC encoder priming delay (typically 1-2 frames / 21-43 ms).
+    Returns (aligned_acc, aligned_emi, offset_samples).
+    """
+    max_lag = int(round(sr * (max_offset_ms / 1000.0)))
+    min_len = min(len(y_acc), len(y_emi))
+    if max_lag <= 0 or min_len <= max_lag * 2:
+        return y_acc, y_emi, 0
+
+    acc_norm = y_acc[:min_len] - np.mean(y_acc[:min_len])
+    emi_norm = y_emi[:min_len] - np.mean(y_emi[:min_len])
+    if np.std(acc_norm) < 1e-8 or np.std(emi_norm) < 1e-8:
+        return y_acc, y_emi, 0
+
+    from scipy.signal import correlate, correlation_lags
+
+    corr = correlate(acc_norm, emi_norm, mode="full", method="fft")
+    lags = correlation_lags(len(acc_norm), len(emi_norm), mode="full")
+    mask = (lags >= -max_lag) & (lags <= max_lag)
+    if not np.any(mask):
+        return y_acc, y_emi, 0
+
+    valid_corr = corr[mask]
+    valid_lags = lags[mask]
+    best_lag = int(valid_lags[int(np.argmax(valid_corr))])
+
+    if best_lag > 0:
+        y_acc_aligned = y_acc[best_lag:]
+        y_emi_aligned = y_emi[: len(y_acc_aligned)]
+    elif best_lag < 0:
+        y_emi_aligned = y_emi[-best_lag:]
+        y_acc_aligned = y_acc[: len(y_emi_aligned)]
+    else:
+        return y_acc, y_emi, 0
+
+    common = min(len(y_acc_aligned), len(y_emi_aligned))
+    if common <= 0:
+        return y_acc, y_emi, 0
+    return y_acc_aligned[:common], y_emi_aligned[:common], best_lag
+
+
 def compare_audio_similarity(
     acceptance_path: str,
     emission_path: str,
@@ -685,6 +733,16 @@ def compare_audio_similarity(
         # Load audio files
         y_acc, sr_acc = librosa.load(acceptance_audio, sr=22050, mono=True)
         y_emi, sr_emi = librosa.load(emission_audio, sr=22050, mono=True)
+
+        # Compensate for AAC encoder priming delay (+-100ms) before STFT/MFCC
+        y_acc, y_emi, aac_offset_samples = _align_audio_aac_offset(
+            y_acc, y_emi, sr=sr_acc, max_offset_ms=100.0
+        )
+        if aac_offset_samples != 0:
+            logger.info(
+                f"⏱️ AAC sync compensation applied: {aac_offset_samples} samples "
+                f"({aac_offset_samples * 1000.0 / sr_acc:+.1f} ms)"
+            )
         
         # Extract MFCC features
         mfcc_acc = librosa.feature.mfcc(y=y_acc, sr=sr_acc, n_mfcc=13)
@@ -1747,23 +1805,20 @@ def transcribe_audio(
 
 def normalize_text(text: str) -> str:
     """
-    Aggressive text normalization for comparison
+    Aggressive text normalization for comparison:
     - Lowercase
-    - Strip punctuation
-    - Remove extra whitespace
+    - Strip ASCII and Unicode punctuation (commas, quotes, ellipses, dashes, etc.)
+    - Collapse multiple whitespace characters
     """
     import string
-    
-    # Lowercase
-    text = text.lower()
-    
-    # Remove punctuation
-    text = text.translate(str.maketrans("", "", string.punctuation))
-    
-    # Normalize whitespace
-    text = " ".join(text.split())
-    
-    return text
+    import unicodedata
+
+    text = (text or "").lower()
+    text = "".join(
+        " " if (ch in string.punctuation or unicodedata.category(ch).startswith("P")) else ch
+        for ch in text
+    )
+    return " ".join(text.split())
 
 
 

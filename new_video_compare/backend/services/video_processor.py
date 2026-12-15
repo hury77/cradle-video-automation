@@ -68,6 +68,162 @@ class ProcessingResult:
     error_message: Optional[str] = None
 
 
+def _count_leading_true(mask_1d: np.ndarray) -> int:
+    """Count contiguous True elements from index 0."""
+    if mask_1d.size == 0 or not bool(mask_1d[0]):
+        return 0
+    false_indices = np.flatnonzero(~mask_1d)
+    return int(false_indices[0]) if false_indices.size > 0 else int(mask_1d.size)
+
+
+def _detect_letterbox_bounds(
+    acc_y: np.ndarray, em_y: np.ndarray, luma_thresh: int = 18
+) -> tuple[int, int, int, int]:
+    """
+    Detect shared black letterbox/pillarbox bars (luma < 18 in both frames)
+    and return active region (y_start, y_end, x_start, x_end).
+    """
+    h, w = acc_y.shape
+    both_dark = (acc_y < luma_thresh) & (em_y < luma_thresh)
+    row_black = np.all(both_dark, axis=1)
+    col_black = np.all(both_dark, axis=0)
+
+    top_bar = _count_leading_true(row_black)
+    bottom_bar = _count_leading_true(row_black[::-1])
+    left_bar = _count_leading_true(col_black)
+    right_bar = _count_leading_true(col_black[::-1])
+
+    y_start = top_bar
+    y_end = h - bottom_bar
+    x_start = left_bar
+    x_end = w - right_bar
+
+    if y_end - y_start < 40 or x_end - x_start < 40:
+        return 0, h, 0, w
+    return y_start, y_end, x_start, x_end
+
+
+def analyze_frame_pair_tiled(
+    acc_frame: np.ndarray,
+    em_frame: np.ndarray,
+    tile_size: int = 40,
+    max_diff_width: int = 1280,
+) -> Dict[str, Any]:
+    """
+    Compare two BGR frames using:
+    1. Letterbox/pillarbox border detection (luma < 18) with +-3px border masking.
+    2. Dual-threshold absdiff mask (>35 in bottom 22% legal zone, >40 elsewhere).
+    3. Connected-components noise filter (keeps area >= 6px; preserves 1-2px text).
+    4. 40x40px tiled diff ratio and local SSIM evaluation.
+    """
+    if acc_frame.shape != em_frame.shape:
+        em_frame = cv2.resize(em_frame, (acc_frame.shape[1], acc_frame.shape[0]))
+
+    h_orig, w_orig = acc_frame.shape[:2]
+    scale_diff = min(1.0, max_diff_width / float(w_orig))
+    new_w = max(1, int(w_orig * scale_diff))
+    new_h = max(1, int(h_orig * scale_diff))
+
+    if scale_diff < 1.0:
+        acc_small = cv2.resize(acc_frame, (new_w, new_h))
+        em_small = cv2.resize(em_frame, (new_w, new_h))
+    else:
+        acc_small = acc_frame
+        em_small = em_frame
+
+    acc_y = cv2.cvtColor(acc_small, cv2.COLOR_BGR2GRAY)
+    em_y = cv2.cvtColor(em_small, cv2.COLOR_BGR2GRAY)
+
+    ssim_value, ssim_map = ssim(acc_y, em_y, full=True)
+    global_ssim = float(max(0.0, min(1.0, ssim_value)))
+
+    y_start, y_end, x_start, x_end = _detect_letterbox_bounds(acc_y, em_y, luma_thresh=18)
+    active_h = y_end - y_start
+    legal_y_start = y_start + int(round(active_h * 0.78))
+
+    diff = cv2.absdiff(acc_small, em_small)
+    diff_gray = cv2.cvtColor(diff, cv2.COLOR_BGR2GRAY)
+
+    diff_thresh = (diff_gray > 40).astype(np.uint8) * 255
+    if legal_y_start < y_end and x_start < x_end:
+        diff_thresh[legal_y_start:y_end, x_start:x_end] = (
+            diff_gray[legal_y_start:y_end, x_start:x_end] > 35
+        ).astype(np.uint8) * 255
+
+    # Zero out +-3px around detected letterbox/pillarbox borders to ignore H.264 ringing
+    # (ssim_map uses an 11x11 window, so mask +-5px around borders for tile_ssim)
+    if y_start > 0:
+        diff_thresh[max(0, y_start - 3) : min(new_h, y_start + 4), :] = 0
+        ssim_map[max(0, y_start - 5) : min(new_h, y_start + 6), :] = 1.0
+    if y_end < new_h:
+        diff_thresh[max(0, y_end - 3) : min(new_h, y_end + 4), :] = 0
+        ssim_map[max(0, y_end - 5) : min(new_h, y_end + 6), :] = 1.0
+    if x_start > 0:
+        diff_thresh[:, max(0, x_start - 3) : min(new_w, x_start + 4)] = 0
+        ssim_map[:, max(0, x_start - 5) : min(new_w, x_start + 6)] = 1.0
+    if x_end < new_w:
+        diff_thresh[:, max(0, x_end - 3) : min(new_w, x_end + 4)] = 0
+        ssim_map[:, max(0, x_end - 5) : min(new_w, x_end + 6)] = 1.0
+
+    # Filter isolated 1-5px noise via connectedComponentsWithStats (keep area >= 6px)
+    _, labels, stats, _ = cv2.connectedComponentsWithStats(diff_thresh, connectivity=8)
+    areas = stats[:, cv2.CC_STAT_AREA]
+    keep = areas >= 6
+    keep[0] = False
+    diff_clean = np.where(keep[labels], np.uint8(255), np.uint8(0))
+
+    max_legal_tile_diff_ratio = 0.0
+    max_main_tile_diff_ratio = 0.0
+    min_legal_tile_ssim = 1.0
+    min_main_tile_ssim = 1.0
+
+    for ty in range(y_start, y_end, tile_size):
+        ty_end = min(y_end, ty + tile_size)
+        is_legal_tile = ty_end > legal_y_start
+        for tx in range(x_start, x_end, tile_size):
+            tx_end = min(x_end, tx + tile_size)
+            tile_area = float((ty_end - ty) * (tx_end - tx))
+            if tile_area <= 0:
+                continue
+            tile_diff_ratio = float(np.count_nonzero(diff_clean[ty:ty_end, tx:tx_end])) / tile_area
+            tile_ssim = float(np.mean(ssim_map[ty:ty_end, tx:tx_end]))
+
+            if is_legal_tile:
+                if tile_diff_ratio > max_legal_tile_diff_ratio:
+                    max_legal_tile_diff_ratio = tile_diff_ratio
+                if tile_ssim < min_legal_tile_ssim:
+                    min_legal_tile_ssim = tile_ssim
+            else:
+                if tile_diff_ratio > max_main_tile_diff_ratio:
+                    max_main_tile_diff_ratio = tile_diff_ratio
+                if tile_ssim < min_main_tile_ssim:
+                    min_main_tile_ssim = tile_ssim
+
+    reasons: List[str] = []
+    if max_legal_tile_diff_ratio > 0.025:
+        reasons.append(f"legal_tile_diff={max_legal_tile_diff_ratio:.3f}>0.025")
+    if min_legal_tile_ssim < 0.82:
+        reasons.append(f"legal_tile_ssim={min_legal_tile_ssim:.3f}<0.82")
+    if max_main_tile_diff_ratio > 0.06:
+        reasons.append(f"main_tile_diff={max_main_tile_diff_ratio:.3f}>0.060")
+    if min_main_tile_ssim < 0.78:
+        reasons.append(f"main_tile_ssim={min_main_tile_ssim:.3f}<0.78")
+    if global_ssim < 0.82:
+        reasons.append(f"global_ssim={global_ssim:.3f}<0.82")
+
+    return {
+        "is_different": len(reasons) > 0,
+        "global_ssim": global_ssim,
+        "max_legal_tile_diff_ratio": max_legal_tile_diff_ratio,
+        "min_legal_tile_ssim": min_legal_tile_ssim,
+        "max_main_tile_diff_ratio": max_main_tile_diff_ratio,
+        "min_main_tile_ssim": min_main_tile_ssim,
+        "reasons": reasons,
+        "diff_mask": diff_clean,
+        "active_bounds": (y_start, y_end, x_start, x_end),
+    }
+
+
 class VideoProcessor:
     """
     Main video processing engine
@@ -410,76 +566,26 @@ class VideoProcessor:
                 if acc_frame.shape != em_frame.shape:
                     em_frame = self.frame_utils.resize_frame(em_frame, (acc_frame.shape[1], acc_frame.shape[0]))
 
-                # Calculate structural similarity (SSIM) instead of MSE
-                # SSIM is MUCH better at detecting spatial/structural differences like logo position
-                # Convert to grayscale for SSIM calculation
-                acc_gray = cv2.cvtColor(acc_frame, cv2.COLOR_BGR2GRAY)
-                em_gray = cv2.cvtColor(em_frame, cv2.COLOR_BGR2GRAY)
-                
-                # Resize for faster SSIM computation (4K is too slow)
-                max_dim = 800
-                h, w = acc_gray.shape
-                if max(h, w) > max_dim:
-                    scale = max_dim / max(h, w)
-                    new_w, new_h = int(w * scale), int(h * scale)
-                    acc_gray = cv2.resize(acc_gray, (new_w, new_h))
-                    em_gray = cv2.resize(em_gray, (new_w, new_h))
-                
-                # Calculate SSIM (returns -1 to 1, where 1 = identical)
-                similarity_value = ssim(acc_gray, em_gray)
-                # Clamp to 0-1 range (SSIM can be negative for very different images)
-                similarity = float(max(0.0, min(1.0, similarity_value)))
-
+                frame_rate = self.current_job.processing_config.get("analysis_fps", 1.0)
+                tiled_res = analyze_frame_pair_tiled(acc_frame, em_frame)
+                similarity = tiled_res["global_ssim"]
                 frame_similarities.append(similarity)
 
-                # Get config options
-                pixel_diff_tolerance = self.current_job.processing_config.get("pixel_diff_tolerance", 0.05)
-                ssim_min = self.current_job.processing_config.get("ssim_min", 0.92)
-                frame_rate = self.current_job.processing_config.get("analysis_fps", 1.0)
-
-                # ── HYBRID DETECTION: SSIM + Pixel Diff Ratio ──────────────
-                # Downscale to 1280px for pixel-level comparison
-                max_diff_width = 1280
-                h_orig, w_orig = acc_frame.shape[:2]
-                scale_diff = min(1.0, max_diff_width / w_orig)
-                new_w_diff, new_h_diff = int(w_orig * scale_diff), int(h_orig * scale_diff)
-
-                acc_small = cv2.resize(acc_frame, (new_w_diff, new_h_diff))
-                em_small = cv2.resize(em_frame, (new_w_diff, new_h_diff))
-
-                # Absolute difference → grayscale intensity
-                diff = cv2.absdiff(acc_small, em_small)
-                diff_gray = cv2.cvtColor(diff, cv2.COLOR_BGR2GRAY)
-
-                # Intensity threshold 30/255 filters compression noise while
-                # preserving hard edges (shifted text, missing elements).
-                intensity_threshold = 30
-                _, diff_thresh = cv2.threshold(diff_gray, intensity_threshold, 255, cv2.THRESH_BINARY)
-                diff_pixel_ratio = cv2.countNonZero(diff_thresh) / diff_thresh.size
-
-                # Frame is flagged if EITHER criterion triggers:
-                #   1. Global SSIM below minimum  → catches macro defects
-                #   2. Hard-pixel ratio exceeds tolerance → catches local text shifts
-                is_different = similarity < ssim_min or diff_pixel_ratio > pixel_diff_tolerance
+                is_different = tiled_res["is_different"]
+                diff_clean = tiled_res["diff_mask"]
 
                 if is_different:
                     frames_with_differences += 1
                     timestamp = float(i) / float(frame_rate)
                     difference_timestamps.append(timestamp)
 
-                    # Build human-readable trigger reason for logs
-                    reasons = []
-                    if similarity < ssim_min:
-                        reasons.append(f"SSIM={similarity:.3f}<{ssim_min}")
-                    if diff_pixel_ratio > pixel_diff_tolerance:
-                        reasons.append(f"diff_ratio={diff_pixel_ratio:.4f}>{pixel_diff_tolerance}")
                     logger.debug(
-                        f"Frame {i}: DIFFERENT at {timestamp:.1f}s — {', '.join(reasons)}"
+                        f"Frame {i}: DIFFERENT at {timestamp:.1f}s — {', '.join(tiled_res['reasons'])}"
                     )
 
-                    # HEATMAP GENERATION (reuses already-computed diff data)
-                    diff_overlay = np.zeros_like(acc_small)
-                    mask_indices = diff_thresh > 0
+                    # HEATMAP GENERATION (reuses already-computed diff mask)
+                    diff_overlay = np.zeros((*diff_clean.shape, 3), dtype=np.uint8)
+                    mask_indices = diff_clean > 0
                     if np.any(mask_indices):
                         diff_overlay[mask_indices] = [0, 0, 255]
 
@@ -491,17 +597,13 @@ class VideoProcessor:
 
                     del diff_overlay, mask_indices
 
-                # Cleanup diff arrays (computed every frame, not just on difference)
-                del acc_small, em_small, diff, diff_gray, diff_thresh
-                # ── END HYBRID DETECTION ───────────────────────────────────
+                del diff_clean, tiled_res
             
                 # Progress logging
                 if (i + 1) % 50 == 0:
                     logger.info(f"  Processed {i + 1}/{num_frames} frames...")
 
                 # MEMORY MANAGEMENT: Explicitly delete loaded large arrays
-                del acc_gray
-                del em_gray
                 del acc_frame
                 del em_frame
 
