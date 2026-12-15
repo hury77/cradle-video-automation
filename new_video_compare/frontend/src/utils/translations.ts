@@ -270,6 +270,7 @@ export const translations = {
     singleAudioLoudnessTitle: "Audio i Głośność (EBU R128)",
     singleAudioWaveformTitle: "Przebieg fali audio",
     specNoProfileBadge: "BRAK PROFILU",
+    specBaselineBadge: "Szablon bazowy (zweryfikuj speckę)",
   },
   EN: {
     // Header & App Title
@@ -538,5 +539,6 @@ export const translations = {
     singleAudioLoudnessTitle: "Audio & Loudness (EBU R128)",
     singleAudioWaveformTitle: "Audio Waveform",
     specNoProfileBadge: "NO PROFILE",
+    specBaselineBadge: "Baseline Template (Verify Spec)",
   }
 };

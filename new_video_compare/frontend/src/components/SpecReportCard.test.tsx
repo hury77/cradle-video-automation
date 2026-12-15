@@ -348,4 +348,33 @@ describe("SpecReportCard", () => {
       screen.getByText("measured: 49.0; required: target=49.0, tol_frames=1")
     ).toBeInTheDocument();
   });
+
+  it("renders baseline template badge only when inferred_campaign_baseline and no source_url", () => {
+    const baselineReport: HumanVerdictReport = {
+      ...sampleReport,
+      profile_source_type: "inferred_campaign_baseline",
+      source_url: null,
+    };
+
+    const { rerender } = render(<SpecReportCard report={baselineReport} lang="PL" />);
+    expect(screen.getByTestId("spec-baseline-template-badge")).toHaveTextContent(
+      "Szablon bazowy (zweryfikuj speckę)"
+    );
+
+    rerender(<SpecReportCard report={baselineReport} lang="EN" />);
+    expect(screen.getByTestId("spec-baseline-template-badge")).toHaveTextContent(
+      "Baseline Template (Verify Spec)"
+    );
+
+    rerender(
+      <SpecReportCard
+        report={{
+          ...baselineReport,
+          source_url: "https://specs.egplusww.pl/media/specifications/LG_Ad_Carousel_Unit_Ad_Specs_fHAUPAn.pdf",
+        }}
+        lang="EN"
+      />
+    );
+    expect(screen.queryByTestId("spec-baseline-template-badge")).not.toBeInTheDocument();
+  });
 });

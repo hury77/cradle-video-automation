@@ -143,6 +143,7 @@ export interface HumanVerdictReport {
   profile_id: string | null;
   profile_sha256: string | null;
   profile_description: string | null;
+  profile_source_type?: string | null;
   source_url?: string | null;
   source_verified?: boolean;
   flags: HumanFlagItem[];

@@ -1916,6 +1916,75 @@ def sync_job_publisher_from_profile(
         return None
 
 
+def _baseline_pl_noun(count: int, singular: str, plural_few: str, plural_many: str) -> str:
+    if count == 1:
+        return singular
+    if 2 <= count % 10 <= 4 and not (12 <= count % 100 <= 14):
+        return plural_few
+    return plural_many
+
+
+def _apply_baseline_audio_review_fallback(report: Dict[str, Any]) -> None:
+    """
+    For inferred_campaign_baseline profiles without an official spec_url,
+    downgrade LUFS and non-clipping True Peak (<= 0.0 dBTP) failures to REVIEW
+    with a note that the threshold comes from the default Digital/TV template.
+    """
+    failed_items = report.get("failed_items")
+    if not isinstance(failed_items, list) or not failed_items:
+        return
+
+    review_items = list(report.get("review_items") or [])
+    remaining_failed: List[Dict[str, Any]] = []
+    moved_any = False
+    note = "Próg pochodzi z domyślnego szablonu Digital/TV i wymaga weryfikacji ze specyfikacją w Cradle."
+
+    for item in failed_items:
+        if not isinstance(item, dict):
+            remaining_failed.append(item)
+            continue
+        rule_id = item.get("rule_id")
+        measured = item.get("measured")
+        is_lufs = rule_id == "audio.loudness.integrated"
+        is_non_clipping_tp = (
+            rule_id == "audio.true_peak_db"
+            and isinstance(measured, (int, float))
+            and not isinstance(measured, bool)
+            and float(measured) <= 0.0
+        )
+        if is_lufs or is_non_clipping_tp:
+            moved_any = True
+            updated = dict(item)
+            updated["status"] = "REVIEW"
+            updated["status_label"] = "Do weryfikacji"
+            updated["strength"] = "review"
+            desc = str(updated.get("description") or "").strip()
+            updated["description"] = f"{desc} — {note}" if desc else note
+            review_items.append(updated)
+        else:
+            remaining_failed.append(item)
+
+    if not moved_any:
+        return
+
+    report["failed_items"] = remaining_failed
+    report["review_items"] = review_items
+    if not remaining_failed and review_items and report.get("verdict") == "FAIL":
+        report["verdict"] = "REVIEW"
+        report["status_label"] = "Wymaga weryfikacji"
+        rev_word = _baseline_pl_noun(len(review_items), "uwaga", "uwagi", "uwag")
+        report["summary"] = (
+            f"Plik wymaga ręcznej weryfikacji: {len(review_items)} {rev_word} do weryfikacji."
+        )
+    elif remaining_failed and report.get("verdict") == "FAIL":
+        err_word = _baseline_pl_noun(len(remaining_failed), "błąd", "błędy", "błędów")
+        rev_word = _baseline_pl_noun(len(review_items), "uwagę", "uwagi", "uwag")
+        report["summary"] = (
+            f"Plik nie spełnia wymagań specyfikacji: wykryto {len(remaining_failed)} {err_word} "
+            f"oraz {len(review_items)} {rev_word} do weryfikacji."
+        )
+
+
 def evaluate_emission_file(
     file_path: str,
     profile_id: str,
@@ -2011,6 +2080,23 @@ def evaluate_emission_file(
         source_url = str(raw_source_url).strip()
         report["source_url"] = source_url or None
         report["source_verified"] = bool(source_url)
+
+        profile_source_type = (
+            str(
+                (dumped_prof.get("metadata") or {}).get("source_type")
+                or pub_meta.get("source_type")
+                or (
+                    "inferred_campaign_baseline"
+                    if (dumped_prof.get("review") or {}).get("reviewed_by")
+                    == "inferred_campaign_baseline"
+                    else ""
+                )
+            ).strip()
+            or None
+        )
+        report["profile_source_type"] = profile_source_type
+        if profile_source_type == "inferred_campaign_baseline" and not source_url:
+            _apply_baseline_audio_review_fallback(report)
         if source_url and isinstance(report.get("flags"), list):
             report["flags"] = [
                 flag

@@ -8,7 +8,7 @@ import {
   XCircleIcon,
 } from "@heroicons/react/24/outline";
 import { HumanCheckItem, HumanVerdictReport } from "../types";
-import { Language } from "../utils/translations";
+import { Language, translations } from "../utils/translations";
 import {
   translateSpecCheckDescription,
   translateSpecCheckLabel,
@@ -178,6 +178,8 @@ const SpecReportCard: React.FC<SpecReportCardProps> = ({
   const safeSourceUrl = /^https?:\/\//i.test(rawSourceUrl.trim())
     ? rawSourceUrl.trim()
     : null;
+  const isBaselineTemplate =
+    report.profile_source_type === "inferred_campaign_baseline" && !safeSourceUrl;
   const visibleFlags = (report.flags || []).filter(
     (flag) =>
       flag.code !== "SPEC_HASH_UNVERIFIED" &&
@@ -211,6 +213,14 @@ const SpecReportCard: React.FC<SpecReportCardProps> = ({
               >
                 {lang === "EN" ? "Specification Source ↗" : "Źródło specyfikacji ↗"}
               </a>
+            )}
+            {isBaselineTemplate && (
+              <span
+                data-testid="spec-baseline-template-badge"
+                className="inline-flex items-center px-2 py-0.5 rounded-md text-[11px] font-semibold text-amber-800 dark:text-amber-300 bg-amber-50/80 dark:bg-amber-950/40 border border-amber-300/80 dark:border-amber-800/60"
+              >
+                {translations[lang].specBaselineBadge}
+              </span>
             )}
           </div>
           {report.profile_id && (

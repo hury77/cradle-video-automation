@@ -1550,6 +1550,122 @@ def test_container_format_passes_for_base_and_emea_profiles_and_cleans_productio
     )
 
 
+def test_alphonso_lg_ad_solutions_profile_and_baseline_audio_review(tmp_path, monkeypatch):
+    import shutil
+    from engine.schema import Domain, FactSet
+    from services import spec_qa_service
+
+    # 1. Verify custom.alphonso.digital alias matching for LG Ads / LG Ad Solutions
+    for alias in ("Alphonso", "LG Ads", "LG Ad Solutions"):
+        pid, _ = spec_qa_service.infer_spec_params(
+            "campaign_1920x1080_30s_emis.mp4",
+            1920,
+            1080,
+            "MP4",
+            "h264",
+            cradle_meta={"publisher_title": alias, "publisher_format_name": "VOD", "dimensions": "30s_16x9"},
+        )
+        assert pid == "custom.alphonso.digital"
+
+    fake_video = tmp_path / "lg_ads_emis.mp4"
+    fake_video.write_bytes(b"fake-mp4")
+
+    def _make_fake_extractor(lufs: float, true_peak: float):
+        facts = FactSet(
+            schema_version="1.0",
+            domain=Domain.VIDEO,
+            file_extension=".mp4",
+            file_size_bytes=8,
+            facts={
+                "container.format": "mp4",
+                "video.codec": "h264",
+                "video.pix_fmt": "yuv420p",
+                "video.resolution": "1920x1080",
+                "video.aspect_ratio": "16:9",
+                "video.fps": "25/1",
+                "video.duration_s": 30.0,
+                "audio.present": True,
+                "audio.codec": "aac",
+                "audio.sample_rate_hz": 48000,
+                "audio.channels": 2,
+                "audio.loudness.integrated": lufs,
+                "audio.true_peak_db": true_peak,
+            },
+            raw_probe={},
+            extraction_errors=[],
+        )
+
+        class _FakeExtractor:
+            domain = Domain.VIDEO
+
+            def __init__(self, *args, **kwargs):
+                pass
+
+            def extract(self, file_path: str):
+                return facts
+
+        return _FakeExtractor
+
+    # 2. Alphonso / LG Ad Solutions: LUFS -10.0 -> REVIEW, True Peak -0.5 -> PASS
+    monkeypatch.setattr("domains.video.extractor.VideoExtractor", _make_fake_extractor(-10.0, -0.5))
+    rep_alphonso = spec_qa_service.evaluate_emission_file(
+        str(fake_video),
+        "custom.alphonso.digital",
+        expected_duration_s=30.0,
+    )
+    assert rep_alphonso["verdict"] == "REVIEW"
+    assert rep_alphonso["source_url"] == "https://specs.egplusww.pl/media/specifications/LG_Ad_Carousel_Unit_Ad_Specs_fHAUPAn.pdf"
+    assert rep_alphonso["profile_source_type"] == "official_carousel_spec_audio_review"
+    assert {i["rule_id"] for i in rep_alphonso["review_items"]} == {"audio.loudness.integrated"}
+    assert rep_alphonso["failed_items"] == []
+
+    # 3. Alphonso / LG Ad Solutions: True Peak +0.5 dBTP (clipping) -> FAIL
+    monkeypatch.setattr("domains.video.extractor.VideoExtractor", _make_fake_extractor(-10.0, 0.5))
+    rep_clip = spec_qa_service.evaluate_emission_file(
+        str(fake_video),
+        "custom.alphonso.digital",
+        expected_duration_s=30.0,
+    )
+    assert rep_clip["verdict"] == "FAIL"
+    assert {i["rule_id"] for i in rep_clip["failed_items"]} == {"audio.true_peak_db"}
+
+    # 4. Baseline template (inferred_campaign_baseline, no source_url):
+    # LUFS -10.0 & True Peak -0.5 (<= 0.0) -> downgraded to REVIEW with template note
+    custom_dir = tmp_path / "custom"
+    custom_dir.mkdir(parents=True, exist_ok=True)
+    shutil.copy(
+        Path("/Users/hubert.rycaj/Documents/spec-qa-engine/profiles/custom/custom.good_loop.digital.yaml"),
+        custom_dir / "custom.good_loop.digital.yaml",
+    )
+    monkeypatch.setattr("domains.video.extractor.VideoExtractor", _make_fake_extractor(-10.0, -0.5))
+    rep_baseline = spec_qa_service.evaluate_emission_file(
+        str(fake_video),
+        "custom.good_loop.digital",
+        expected_duration_s=30.0,
+        profiles_dir=tmp_path,
+    )
+    assert rep_baseline["profile_source_type"] == "inferred_campaign_baseline"
+    assert rep_baseline["source_url"] is None
+    assert rep_baseline["verdict"] == "REVIEW"
+    assert rep_baseline["failed_items"] == []
+    rev_by_id = {i["rule_id"]: i for i in rep_baseline["review_items"]}
+    assert set(rev_by_id.keys()) == {"audio.loudness.integrated", "audio.true_peak_db"}
+    assert "domyślnego szablonu Digital/TV" in rev_by_id["audio.loudness.integrated"]["description"]
+    assert "domyślnego szablonu Digital/TV" in rev_by_id["audio.true_peak_db"]["description"]
+
+    # 5. Baseline template with clipping True Peak (+0.5 > 0.0) -> stays FAIL
+    monkeypatch.setattr("domains.video.extractor.VideoExtractor", _make_fake_extractor(-10.0, 0.5))
+    rep_baseline_clip = spec_qa_service.evaluate_emission_file(
+        str(fake_video),
+        "custom.good_loop.digital",
+        expected_duration_s=30.0,
+        profiles_dir=tmp_path,
+    )
+    assert rep_baseline_clip["verdict"] == "FAIL"
+    assert {i["rule_id"] for i in rep_baseline_clip["failed_items"]} == {"audio.true_peak_db"}
+
+
+
 
 
 
