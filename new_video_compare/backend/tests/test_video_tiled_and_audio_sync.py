@@ -89,3 +89,33 @@ def test_aac_offset_alignment_and_transcript_punctuation_normalization():
     assert cmp_res["is_text_match"] is True
     assert cmp_res["word_differences"] == []
     assert cmp_res["segment_differences"] == []
+
+
+def test_dark_smooth_background_grain_smoothing_ignored():
+    """
+    1280x720 frame with normal scene content and a dark smooth background region
+    (luma ~ 40) where one file has compression grain (std ~ 7) and the other is
+    smoothed (std ~ 2), yielding low local tile_ssim (~0.55) but 0 pixels above
+    absdiff > 35, must return is_different=False.
+    """
+    rng = np.random.default_rng(123)
+    # Normal scene content (identical in both frames) so global_ssim >= 0.82
+    grad = np.linspace(50, 210, 1280, dtype=np.uint8)[None, :, None]
+    acc = np.broadcast_to(grad, (720, 1280, 3)).copy()
+    em = acc.copy()
+
+    # Dark smooth background patch (luma ~ 40) in top-left 240x400 with grain std ~7 vs std ~2
+    base_patch = np.full((240, 400, 3), 40, dtype=np.int16)
+    grain_acc = np.clip(rng.normal(0.0, 7.0, size=(240, 400, 3)), -16, 16).astype(np.int16)
+    grain_em = np.clip(rng.normal(0.0, 2.0, size=(240, 400, 3)), -8, 8).astype(np.int16)
+
+    acc[:240, :400, :] = np.clip(base_patch + grain_acc, 0, 255).astype(np.uint8)
+    em[:240, :400, :] = np.clip(base_patch + grain_em, 0, 255).astype(np.uint8)
+
+    res = analyze_frame_pair_tiled(acc, em)
+    assert res["global_ssim"] >= 0.82
+    assert res["min_main_tile_ssim"] < 0.78
+    assert res["max_main_tile_diff_ratio"] == 0.0
+    assert res["max_legal_tile_diff_ratio"] == 0.0
+    assert res["is_different"] is False, f"Unexpected diff reasons: {res['reasons']}"
+

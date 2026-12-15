@@ -176,6 +176,8 @@ def analyze_frame_pair_tiled(
     max_main_tile_diff_ratio = 0.0
     min_legal_tile_ssim = 1.0
     min_main_tile_ssim = 1.0
+    legal_ssim_triggered = False
+    main_ssim_triggered = False
 
     for ty in range(y_start, y_end, tile_size):
         ty_end = min(y_end, ty + tile_size)
@@ -193,20 +195,24 @@ def analyze_frame_pair_tiled(
                     max_legal_tile_diff_ratio = tile_diff_ratio
                 if tile_ssim < min_legal_tile_ssim:
                     min_legal_tile_ssim = tile_ssim
+                if tile_diff_ratio > 0.015 and tile_ssim < 0.82:
+                    legal_ssim_triggered = True
             else:
                 if tile_diff_ratio > max_main_tile_diff_ratio:
                     max_main_tile_diff_ratio = tile_diff_ratio
                 if tile_ssim < min_main_tile_ssim:
                     min_main_tile_ssim = tile_ssim
+                if tile_diff_ratio > 0.015 and tile_ssim < 0.78:
+                    main_ssim_triggered = True
 
     reasons: List[str] = []
     if max_legal_tile_diff_ratio > 0.025:
         reasons.append(f"legal_tile_diff={max_legal_tile_diff_ratio:.3f}>0.025")
-    if min_legal_tile_ssim < 0.82:
+    if legal_ssim_triggered:
         reasons.append(f"legal_tile_ssim={min_legal_tile_ssim:.3f}<0.82")
     if max_main_tile_diff_ratio > 0.06:
         reasons.append(f"main_tile_diff={max_main_tile_diff_ratio:.3f}>0.060")
-    if min_main_tile_ssim < 0.78:
+    if main_ssim_triggered:
         reasons.append(f"main_tile_ssim={min_main_tile_ssim:.3f}<0.78")
     if global_ssim < 0.82:
         reasons.append(f"global_ssim={global_ssim:.3f}<0.82")
