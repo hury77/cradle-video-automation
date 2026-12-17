@@ -68,6 +68,45 @@ class ProcessingResult:
     error_message: Optional[str] = None
 
 
+def _is_head_slate_10s(short_video_path: str, long_video_path: str) -> bool:
+    """
+    Distinguish a 10s head ARPP/Clearcast slate (commercial starts at 10.0s in
+    the longer file) from a 10s trailing hold/freeze (commercial starts at 0.0s).
+    Returns True if the 10s-shifted segment matches better than 0.0s.
+    """
+    try:
+        def _grab_gray(path: str, t_sec: float) -> Optional[np.ndarray]:
+            cap = cv2.VideoCapture(path)
+            if not cap.isOpened():
+                return None
+            fps = cap.get(cv2.CAP_PROP_FPS) or 25.0
+            cap.set(cv2.CAP_PROP_POS_FRAMES, int(round(t_sec * fps)))
+            ok, frame = cap.read()
+            cap.release()
+            if not ok or frame is None:
+                return None
+            small = cv2.resize(frame, (320, 180))
+            return cv2.cvtColor(small, cv2.COLOR_BGR2GRAY)
+
+        g_short = _grab_gray(short_video_path, 0.5)
+        g_long_head = _grab_gray(long_video_path, 0.5)
+        g_long_shifted = _grab_gray(long_video_path, 10.5)
+        if g_short is None or g_long_head is None or g_long_shifted is None:
+            return True
+        ssim_head = float(ssim(g_short, g_long_head))
+        ssim_shifted = float(ssim(g_short, g_long_shifted))
+        if ssim_head > ssim_shifted + 0.15:
+            logger.info(
+                f"ℹ️ Detected 10s trailing hold/pad instead of head slate "
+                f"(ssim@0.5s={ssim_head:.3f} vs ssim@10.5s={ssim_shifted:.3f}) -> offset=0.0s"
+            )
+            return False
+        return True
+    except Exception as exc:
+        logger.debug(f"Head slate check failed ({exc}), assuming head slate")
+        return True
+
+
 def _count_leading_true(mask_1d: np.ndarray) -> int:
     """Count contiguous True elements from index 0."""
     if mask_1d.size == 0 or not bool(mask_1d[0]):
@@ -476,19 +515,25 @@ class VideoProcessor:
         start_time_emi = processing_config.get("start_time", 0)
 
         if 10.5 <= duration_difference <= 11.5:
-            is_arpp_slate = True
-            logger.info(f"⚠️ Detected ARPP/Clearcast slate (11s difference). Applying +10s offset to longer video...")
-            if dur_acc > dur_emi:
-                start_time_acc += 10.0
-            else:
-                start_time_emi += 10.0
+            short_p = emission_file if dur_acc > dur_emi else acceptance_file
+            long_p = acceptance_file if dur_acc > dur_emi else emission_file
+            if _is_head_slate_10s(short_p, long_p):
+                is_arpp_slate = True
+                logger.info("⚠️ Detected ARPP/Clearcast slate (11s difference). Applying +10s offset to longer video...")
+                if dur_acc > dur_emi:
+                    start_time_acc += 10.0
+                else:
+                    start_time_emi += 10.0
         elif 9.5 <= duration_difference <= 10.5:
-            is_arpp_slate = True
-            logger.info(f"⚠️ Detected Clearcast slate (10s difference). Applying +10s offset to longer video...")
-            if dur_acc > dur_emi:
-                start_time_acc += 10.0
-            else:
-                start_time_emi += 10.0
+            short_p = emission_file if dur_acc > dur_emi else acceptance_file
+            long_p = acceptance_file if dur_acc > dur_emi else emission_file
+            if _is_head_slate_10s(short_p, long_p):
+                is_arpp_slate = True
+                logger.info("⚠️ Detected Clearcast slate (10s difference). Applying +10s offset to longer video...")
+                if dur_acc > dur_emi:
+                    start_time_acc += 10.0
+                else:
+                    start_time_emi += 10.0
 
         logger.info(
             f"🎬 Extraction config: {frame_rate}fps, max {max_frames} frames, "

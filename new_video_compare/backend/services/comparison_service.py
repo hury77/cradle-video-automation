@@ -702,9 +702,23 @@ class ComparisonService:
                     except Exception as probe_e:
                         logger.warning(f"Failed to probe durations for audio offset: {probe_e}")
 
+                video_is_arpp = (
+                    video_result.get("is_arpp_slate")
+                    if isinstance(video_result, dict)
+                    else getattr(video_result, "is_arpp_slate", None)
+                )
+
                 if dur_acc > 0 and dur_emi > 0:
                     duration_difference = abs(dur_acc - dur_emi)
-                    if 10.5 <= duration_difference <= 11.5:
+                    if video_is_arpp is False and 9.5 <= duration_difference <= 11.5:
+                        # Video phase confirmed trailing hold/pad instead of 10s head slate
+                        start_time_acc = 0.0
+                        start_time_emi = 0.0
+                        audio_duration = min(dur_acc, dur_emi)
+                        logger.info(
+                            f"ℹ️ Audio phase using 0.0s offset (trailing hold confirmed, duration={audio_duration:.2f}s)"
+                        )
+                    elif 10.5 <= duration_difference <= 11.5:
                         is_arpp_slate = True
                         logger.info(f"⚠️ Detected ARPP/Clearcast slate in audio phase. Applying offsets: acc={10.0 if dur_acc > dur_emi else 0.0}s, emi={10.0 if dur_emi > dur_acc else 0.0}s")
                         if dur_acc > dur_emi:

@@ -221,3 +221,63 @@ safe_zones: []
     assert rep_real["source_url"] == "https://support.google.com/youtube/answer/1722171"
     assert rep_real["source_verified"] is True
 
+
+def test_abc_broadcast_1080i25_profile_matching_and_validation(tmp_path, monkeypatch):
+    from engine.schema import Domain, FactSet
+    from services import spec_qa_service
+
+    for alias in ("ABC", "abc", "Abc"):
+        pid, _ = spec_qa_service.infer_spec_params(
+            "L27.00024.050.mxf",
+            1920,
+            1080,
+            "MXF",
+            "h264",
+            cradle_meta={"publisher_title": alias},
+        )
+        assert pid == "custom.abc.broadcast.1080i25"
+
+    fake_mxf = tmp_path / "abc_spot.mxf"
+    fake_mxf.write_bytes(b"fake-mxf")
+
+    fake_facts = FactSet(
+        schema_version="1.0",
+        domain=Domain.VIDEO,
+        file_extension=".mxf",
+        file_size_bytes=8,
+        facts={
+            "container.format": "mxf",
+            "video.codec": "h264",
+            "video.resolution": "1920x1080",
+            "video.aspect_ratio": "16:9",
+            "video.fps": "25/1",
+            "video.duration_s": 5.0,
+            "audio.present": True,
+            "audio.codec": "pcm_s16le",
+            "audio.sample_rate_hz": 48000,
+            "audio.channels": 2,
+            "audio.loudness.integrated": -23.0,
+            "audio.true_peak_db": -1.5,
+        },
+        raw_probe={},
+        extraction_errors=[],
+    )
+
+    class _FakeExtractor:
+        domain = Domain.VIDEO
+
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def extract(self, file_path: str):
+            return fake_facts
+
+    monkeypatch.setattr("domains.video.extractor.VideoExtractor", _FakeExtractor)
+    rep = spec_qa_service.evaluate_emission_file(
+        str(fake_mxf), "custom.abc.broadcast.1080i25", expected_duration_s=5.0
+    )
+    assert rep["verdict"] == "PASS"
+    assert rep["profile_source_type"] == "inferred_campaign_baseline"
+    assert rep["source_url"] is None
+
+

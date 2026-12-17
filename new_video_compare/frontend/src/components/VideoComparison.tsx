@@ -267,6 +267,61 @@ interface ApiResults {
   spec_qa_skip_reason?: string | null;
 }
 
+export interface ArppAlignmentInput {
+  isSingleVideoJob: boolean;
+  isArppSlate: boolean;
+  durAcc: number;
+  durEmi: number;
+  loadedDuration: number;
+}
+
+export function computeArppAlignment({
+  isSingleVideoJob,
+  isArppSlate,
+  durAcc,
+  durEmi,
+  loadedDuration,
+}: ArppAlignmentInput): {
+  acceptanceOffset: number;
+  emissionOffset: number;
+  displayDuration: number;
+} {
+  if (isSingleVideoJob) {
+    return {
+      acceptanceOffset: 0,
+      emissionOffset: 0,
+      displayDuration: loadedDuration || durEmi,
+    };
+  }
+
+  const durationDiff = Math.abs(durAcc - durEmi);
+  const fallbackIsArpp = durationDiff >= 10.5 && durationDiff <= 11.5;
+  const arppActive = isArppSlate || fallbackIsArpp;
+
+  let accOffset = 0;
+  let emiOffset = 0;
+  if (arppActive) {
+    if (durAcc > durEmi) {
+      accOffset = 10.0;
+    } else {
+      emiOffset = 10.0;
+    }
+  }
+
+  const maxMetaDur = Math.max(durAcc, durEmi);
+  const minMetaDur = durAcc > 0 && durEmi > 0 ? Math.min(durAcc, durEmi) : maxMetaDur;
+  const commercialDuration = arppActive
+    ? Math.max(0, (maxMetaDur > 0 ? maxMetaDur : loadedDuration) - Math.max(accOffset, emiOffset)) ||
+      minMetaDur
+    : loadedDuration || maxMetaDur;
+
+  return {
+    acceptanceOffset: accOffset,
+    emissionOffset: emiOffset,
+    displayDuration: commercialDuration,
+  };
+}
+
 const VideoComparison: React.FC<VideoComparisonProps> = ({ job, onJobReanalyzed, onBackToDashboard, lang = "PL", theme = "dark" }) => {
   const t = translations[lang];
   const [isPlaying, setIsPlaying] = useState(false);
@@ -348,48 +403,14 @@ const VideoComparison: React.FC<VideoComparisonProps> = ({ job, onJobReanalyzed,
 
   // Calculate ARPP offsets
   const { acceptanceOffset, emissionOffset, displayDuration } = useMemo(() => {
-    if (isSingleVideoJob) {
-      const durEmi = job.emission_file?.duration || 0;
-      return {
-        acceptanceOffset: 0,
-        emissionOffset: 0,
-        displayDuration: duration || durEmi,
-      };
-    }
-
     const reportData = results?.overall_result?.report_data;
-    const isArpp = reportData?.video?.is_arpp_slate || false;
-
-    // Fallback: detect via duration if backend report data is missing or legacy
-    const durAcc = job.acceptance_file?.duration || 0;
-    const durEmi = job.emission_file?.duration || 0;
-    const durationDiff = Math.abs(durAcc - durEmi);
-    const fallbackIsArpp = durationDiff >= 10.5 && durationDiff <= 11.5;
-
-    const arppActive = isArpp || fallbackIsArpp;
-
-    let accOffset = 0;
-    let emiOffset = 0;
-
-    if (arppActive) {
-      if (durAcc > durEmi) {
-        accOffset = 10.0;
-        emiOffset = 0.0;
-      } else {
-        accOffset = 0.0;
-        emiOffset = 10.0;
-      }
-    }
-
-    // We override duration to be the commercial length (max duration - offset)
-    const baseDuration = duration || Math.max(durAcc, durEmi);
-    const commercialDuration = Math.max(0, baseDuration - Math.max(accOffset, emiOffset));
-
-    return {
-      acceptanceOffset: accOffset,
-      emissionOffset: emiOffset,
-      displayDuration: commercialDuration
-    };
+    return computeArppAlignment({
+      isSingleVideoJob,
+      isArppSlate: Boolean(reportData?.video?.is_arpp_slate),
+      durAcc: job.acceptance_file?.duration || 0,
+      durEmi: job.emission_file?.duration || 0,
+      loadedDuration: duration,
+    });
   }, [results, job, duration, isSingleVideoJob]);
 
   // Visual waveform alignment transforms for Clock/slate compensation

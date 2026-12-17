@@ -650,51 +650,117 @@ def get_proxy_path(original_path: Path) -> Path:
 
 from starlette.concurrency import run_in_threadpool
 
+def _probe_video_stream_attrs(input_path: Path) -> dict[str, str]:
+    """Probe field_order and pix_fmt of the first video stream via ffprobe."""
+    try:
+        from services.spec_qa_service import _resolve_media_binary
+
+        ffprobe_bin = _resolve_media_binary(getattr(settings, "ffprobe_path", None), "ffprobe")
+        bin_str = str(ffprobe_bin) if ffprobe_bin else "ffprobe"
+        res = subprocess.run(
+            [
+                bin_str,
+                "-v",
+                "error",
+                "-select_streams",
+                "v:0",
+                "-show_entries",
+                "stream=field_order,pix_fmt",
+                "-of",
+                "json",
+                str(input_path),
+            ],
+            capture_output=True,
+            text=True,
+            timeout=15,
+        )
+        if res.returncode == 0 and res.stdout.strip():
+            streams = json.loads(res.stdout).get("streams") or []
+            if streams:
+                return {
+                    "field_order": str(streams[0].get("field_order") or "").strip().lower(),
+                    "pix_fmt": str(streams[0].get("pix_fmt") or "").strip().lower(),
+                }
+    except Exception as exc:
+        logger.debug(f"Could not probe stream attrs for {input_path.name}: {exc}")
+    return {"field_order": "", "pix_fmt": ""}
+
+
 def transcode_to_mp4(input_path: Path, output_path: Path) -> bool:
-    """Transcode video to web-compatible H.264 MP4"""
+    """Transcode video to web-compatible TV-range progressive H.264 yuv420p MP4."""
     if output_path.exists():
         logger.info(f"✅ Proxy already exists: {output_path}")
         return True
-    
+
     logger.info(f"🔄 Transcoding {input_path.name} to web-compatible MP4...")
-    
-    # Use VideoToolbox for hardware-accelerated encoding on Mac
-    cmd = [
-        "ffmpeg",
-        "-hwaccel", "auto",          # Enable hardware decoding
-        "-nostdin",
-        "-y",
-        "-i", str(input_path),
-        "-c:v", "h264_videotoolbox",  # Apple Silicon hardware H.264
-        "-b:v", "2M",                # Target bitrate for proxy
-        "-c:a", "aac",
-        "-b:a", "128k",
-        "-movflags", "+faststart",
-        "-pix_fmt", "yuv420p",
-        str(output_path)
-    ]
-    
-    try:
-        result = subprocess.run(
-            cmd,
-            capture_output=True,
-            text=True,
-            timeout=600  # 10 min timeout
+
+    attrs = _probe_video_stream_attrs(input_path)
+    vf_parts = []
+    if attrs.get("field_order") in {"tt", "bb", "tb", "bt"}:
+        vf_parts.append("yadif=mode=0:parity=-1:deint=1")
+    vf_parts.append("scale=in_range=auto:out_range=tv,format=yuv420p")
+    vf_chain = ",".join(vf_parts)
+
+    from services.spec_qa_service import _resolve_media_binary
+
+    ffmpeg_bin = _resolve_media_binary(getattr(settings, "ffmpeg_path", None), "ffmpeg")
+    ffmpeg_str = str(ffmpeg_bin) if ffmpeg_bin else "ffmpeg"
+
+    def _run_ffmpeg(use_libx264: bool) -> subprocess.CompletedProcess:
+        cmd = [ffmpeg_str]
+        if not use_libx264:
+            cmd.extend(["-hwaccel", "auto"])
+        cmd.extend(["-nostdin", "-y", "-i", str(input_path)])
+        cmd.extend(["-map", "0:v:0", "-map", "0:a:0?"])
+        cmd.extend(["-vf", vf_chain])
+        if use_libx264:
+            cmd.extend(["-c:v", "libx264", "-preset", "veryfast", "-crf", "22"])
+        else:
+            cmd.extend(["-c:v", "h264_videotoolbox", "-b:v", "2M"])
+        cmd.extend(
+            [
+                "-pix_fmt",
+                "yuv420p",
+                "-color_range",
+                "tv",
+                "-c:a",
+                "aac",
+                "-b:a",
+                "128k",
+                "-movflags",
+                "+faststart",
+                str(output_path),
+            ]
         )
-        
+        return subprocess.run(cmd, capture_output=True, text=True, timeout=600)
+
+    try:
+        result = _run_ffmpeg(use_libx264=False)
+        need_libx264 = result.returncode != 0
+        if not need_libx264 and output_path.exists():
+            out_attrs = _probe_video_stream_attrs(output_path)
+            if out_attrs.get("pix_fmt") == "yuvj420p":
+                logger.info(
+                    f"↪️ VideoToolbox produced full-range yuvj420p for {input_path.name}, retrying with libx264 TV-range yuv420p..."
+                )
+                need_libx264 = True
+
+        if need_libx264:
+            result = _run_ffmpeg(use_libx264=True)
+
         if result.returncode == 0:
             logger.info(f"✅ Transcoding complete: {output_path}")
-            # Mirror proxy to the other environment for cross-visibility
             mirror_to_other_env(output_path)
             return True
         else:
             error_details = result.stderr or "Unknown FFmpeg error"
             logger.error(f"❌ Transcoding failed for {input_path.name}: {error_details}")
-            # Detect specific errors like moov atom
             if "moov atom not found" in error_details:
-                logger.error(f"⚠️ CORRUPTION DETECTED: {input_path.name} is missing moov atom (incomplete file)")
+                logger.error(
+                    f"⚠️ CORRUPTION DETECTED: {input_path.name} is missing moov atom (incomplete file)"
+                )
             return False
-            
+
     except subprocess.TimeoutExpired:
         logger.error(f"❌ Transcoding timeout (600s) reached for {input_path}")
         return False
