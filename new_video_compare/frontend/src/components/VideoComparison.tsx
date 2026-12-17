@@ -1447,17 +1447,48 @@ const VideoComparison: React.FC<VideoComparisonProps> = ({ job, onJobReanalyzed,
             </div>
 
             {/* Publisher */}
-            <div className="bg-slate-50 dark:bg-[#12131c] p-3 rounded-xl border border-slate-200/60 dark:border-white/5 print:border-slate-300">
-              <span className="text-[10px] font-extrabold text-brand-cobalt uppercase block mb-0.5">{t.publisherLabel}</span>
-              <span className="font-bold text-slate-900 dark:text-white text-sm truncate block">
-                {results?.publisher || job.publisher || "—"}
-              </span>
-              {(results?.publisher_format || job.publisher_format) && (
-                <span className="text-[11px] text-slate-500 dark:text-slate-400 truncate block mt-0.5">
-                  {results?.publisher_format || job.publisher_format}
-                </span>
-              )}
-            </div>
+            {(() => {
+              const rawPub = (results?.publisher || job.publisher || "").trim();
+              const isPlaceholder =
+                !rawPub || ["n/a", "na", "none", "null", "-", "--"].includes(rawPub.toLowerCase());
+              const displayPub = isPlaceholder
+                ? lang === "EN"
+                  ? "No data"
+                  : "Brak danych"
+                : rawPub;
+              const pubSource =
+                (job as any)?.processing_config?.cradle_spec_metadata?.publisher_source ||
+                (results as any)?.processing_config?.cradle_spec_metadata?.publisher_source ||
+                null;
+              const sourceHint =
+                !isPlaceholder && pubSource === "my_team_tasks"
+                  ? lang === "EN"
+                    ? "from task list"
+                    : "z listy zadań"
+                  : !isPlaceholder && pubSource === "filename_hint"
+                  ? lang === "EN"
+                    ? "from filename"
+                    : "z nazwy pliku"
+                  : null;
+              return (
+                <div className="bg-slate-50 dark:bg-[#12131c] p-3 rounded-xl border border-slate-200/60 dark:border-white/5 print:border-slate-300">
+                  <span className="text-[10px] font-extrabold text-brand-cobalt uppercase block mb-0.5">{t.publisherLabel}</span>
+                  <span className={`font-bold text-sm truncate block ${isPlaceholder ? "text-slate-400 dark:text-slate-500" : "text-slate-900 dark:text-white"}`}>
+                    {displayPub}
+                    {sourceHint && (
+                      <span className="ml-1.5 text-[10px] font-medium text-slate-400 dark:text-slate-500">
+                        ({sourceHint})
+                      </span>
+                    )}
+                  </span>
+                  {(results?.publisher_format || job.publisher_format) && (
+                    <span className="text-[11px] text-slate-500 dark:text-slate-400 truncate block mt-0.5">
+                      {results?.publisher_format || job.publisher_format}
+                    </span>
+                  )}
+                </div>
+              );
+            })()}
 
             {/* Analysis Date */}
             <div className="bg-slate-50 dark:bg-[#12131c] p-3 rounded-xl border border-slate-200/60 dark:border-white/5">

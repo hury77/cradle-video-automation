@@ -5,7 +5,7 @@ Create and manage video/audio comparison jobs
 
 from fastapi import APIRouter, Depends, HTTPException, BackgroundTasks, Form
 from sqlalchemy.orm import Session, joinedload
-from typing import List, Optional
+from typing import Any, Dict, List, Optional
 import logging
 import re
 from datetime import datetime, timezone
@@ -168,6 +168,69 @@ async def start_comparison_processing(job_id: int):
 # =============================================================================
 
 
+def _enrich_cradle_meta_from_cache(
+    db: Session,
+    cradle_id: Optional[str],
+    raw_meta: Optional[Dict[str, Any]],
+    *,
+    explicit_publisher: Optional[str] = None,
+    explicit_format: Optional[str] = None,
+) -> Optional[Dict[str, Any]]:
+    """
+    Sanitize placeholder publisher values ('n/a', '-', '--') in cradle_spec_metadata
+    and fall back to cradle_metadata_cache (My Team Tasks) when publisher_title is missing.
+    """
+    from services.publisher_service import clean_publisher_value, get_cradle_metadata_cache
+
+    meta = dict(raw_meta) if isinstance(raw_meta, dict) else {}
+    cleaned_title = clean_publisher_value(meta.get("publisher_title"))
+    if cleaned_title:
+        meta["publisher_title"] = cleaned_title
+    else:
+        meta.pop("publisher_title", None)
+
+    cleaned_fmt = clean_publisher_value(meta.get("publisher_format_name"))
+    if cleaned_fmt:
+        meta["publisher_format_name"] = cleaned_fmt
+    else:
+        meta.pop("publisher_format_name", None)
+
+    exp_pub = clean_publisher_value(explicit_publisher)
+    if exp_pub and not meta.get("publisher_title"):
+        meta["publisher_title"] = exp_pub
+    exp_fmt = clean_publisher_value(explicit_format)
+    if exp_fmt and not meta.get("publisher_format_name"):
+        meta["publisher_format_name"] = exp_fmt
+
+    if not meta.get("publisher_title") and cradle_id:
+        cached = get_cradle_metadata_cache(db, cradle_id)
+        if cached and cached.get("pub_name"):
+            meta["publisher_title"] = cached["pub_name"]
+            meta["publisher_source"] = "my_team_tasks"
+            if not meta.get("dimensions") and cached.get("dimensions"):
+                meta["dimensions"] = cached["dimensions"]
+            if not meta.get("asset_type") and cached.get("asset_type"):
+                meta["asset_type"] = cached["asset_type"]
+
+    return meta or None
+
+
+@router.post("/cradle-metadata-cache")
+async def cache_cradle_metadata(
+    payload: Dict[str, Any],
+    db: Session = Depends(get_db),
+):
+    """
+    Cache Cradle My Team Tasks metadata ({cradle_id, pub_name, dimensions, asset_type, lang})
+    for fallback when asset detail page returns 'n/a' for Publisher Title.
+    """
+    from services.publisher_service import upsert_cradle_metadata_cache
+
+    raw_items = payload.get("items") if isinstance(payload.get("items"), list) else [payload]
+    saved = upsert_cradle_metadata_cache(db, raw_items, commit=True)
+    return {"status": "ok", "saved": saved}
+
+
 @router.post("/", response_model=ComparisonJobResponse)
 async def create_comparison_job(
     job_data: ComparisonJobCreate,
@@ -216,23 +279,42 @@ async def create_comparison_job(
         sensitivity_value = job_data.sensitivity_level.value.upper()  # "medium" -> "MEDIUM"
         sensitivity_enum = SensitivityLevel[sensitivity_value]  # Get by name
 
+        from services.publisher_service import (
+            clean_publisher_value,
+            extract_publisher_for_job,
+            upsert_publisher_in_db,
+        )
+
         # Prepare processing config with deterministic spec QA auto-detection
         proc_config = dict(job_data.processing_config or {})
         if is_single_mode:
             proc_config["job_mode"] = "single"
 
+        effective_cradle_id = (job_data.cradle_id or "").strip() or None
+        raw_orig_name = emission_file.original_name or emission_file.filename
+        if not effective_cradle_id and is_single_mode:
+            effective_cradle_id = (
+                (emission_file.cradle_id or "").strip()
+                or _infer_cradle_id_from_filename(raw_orig_name)
+                or None
+            )
+
         cradle_meta = proc_config.get("cradle_spec_metadata")
         if not isinstance(cradle_meta, dict):
             cradle_meta = None
 
-        infer_meta = dict(cradle_meta) if isinstance(cradle_meta, dict) else {}
-        if job_data.publisher and not infer_meta.get("publisher_title"):
-            infer_meta["publisher_title"] = job_data.publisher.strip()
-        if job_data.publisher_format and not infer_meta.get("publisher_format_name"):
-            infer_meta["publisher_format_name"] = job_data.publisher_format.strip()
-        effective_infer_meta = infer_meta if infer_meta else cradle_meta
+        effective_infer_meta = _enrich_cradle_meta_from_cache(
+            db,
+            effective_cradle_id,
+            cradle_meta,
+            explicit_publisher=job_data.publisher,
+            explicit_format=job_data.publisher_format,
+        )
+        if effective_infer_meta:
+            proc_config["cradle_spec_metadata"] = dict(effective_infer_meta)
+        elif "cradle_spec_metadata" in proc_config:
+            proc_config.pop("cradle_spec_metadata", None)
 
-        raw_orig_name = emission_file.original_name or emission_file.filename
         raw_profile = (job_data.spec_profile_id or "").strip()
         if raw_profile.lower() == "none":
             proc_config.pop("spec_profile_id", None)
@@ -251,6 +333,8 @@ async def create_comparison_job(
                 emission_file.codec,
                 cradle_meta=effective_infer_meta,
             )
+            if isinstance(effective_infer_meta, dict) and effective_infer_meta.get("publisher_title"):
+                proc_config["cradle_spec_metadata"] = dict(effective_infer_meta)
             if not raw_profile or raw_profile.lower() == "auto":
                 if inferred_profile:
                     proc_config["spec_profile_id"] = inferred_profile
@@ -277,22 +361,13 @@ async def create_comparison_job(
             elif inferred_duration is not None and proc_config.get("spec_profile_id"):
                 proc_config["expected_duration_s"] = inferred_duration
 
-        from services.publisher_service import extract_publisher_for_job, upsert_publisher_in_db
-
         pub_val, pub_fmt_val, pub_source, matched_pid = extract_publisher_for_job(
-            explicit_publisher=job_data.publisher,
-            explicit_publisher_format=job_data.publisher_format,
+            explicit_publisher=clean_publisher_value(job_data.publisher),
+            explicit_publisher_format=clean_publisher_value(job_data.publisher_format),
             processing_config=proc_config,
         )
 
         effective_job_name = (job_data.job_name or "").strip() or Path(raw_orig_name).stem
-        effective_cradle_id = (job_data.cradle_id or "").strip() or None
-        if not effective_cradle_id and is_single_mode:
-            effective_cradle_id = (
-                (emission_file.cradle_id or "").strip()
-                or _infer_cradle_id_from_filename(raw_orig_name)
-                or None
-            )
 
         effective_client_name = (job_data.client_name or "").strip() or None
         if not effective_client_name and is_single_mode:
@@ -936,9 +1011,13 @@ async def reanalyze_job(
         if emission_file is not None:
             from services.spec_qa_service import explain_spec_skip_reason, infer_spec_params
 
-            cradle_meta = proc_config.get("cradle_spec_metadata")
-            if not isinstance(cradle_meta, dict):
-                cradle_meta = None
+            cradle_meta = _enrich_cradle_meta_from_cache(
+                db,
+                original_job.cradle_id,
+                proc_config.get("cradle_spec_metadata"),
+                explicit_publisher=original_job.publisher,
+                explicit_format=original_job.publisher_format,
+            )
             inferred_profile, inferred_duration = infer_spec_params(
                 emission_file.original_name or emission_file.filename,
                 emission_file.width,
@@ -947,6 +1026,8 @@ async def reanalyze_job(
                 emission_file.codec,
                 cradle_meta=cradle_meta,
             )
+            if isinstance(cradle_meta, dict) and cradle_meta:
+                proc_config["cradle_spec_metadata"] = dict(cradle_meta)
             if inferred_profile:
                 proc_config["spec_profile_id"] = inferred_profile
                 proc_config["spec_auto_detected"] = True

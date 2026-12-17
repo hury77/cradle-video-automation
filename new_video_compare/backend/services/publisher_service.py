@@ -19,7 +19,7 @@ logger = logging.getLogger(__name__)
 
 BACKEND_ROOT = Path(__file__).resolve().parent.parent
 EMEA_CATALOG_PATH = BACKEND_ROOT / "data" / "emea_catalog.yaml"
-_PLACEHOLDER_NAMES = {"", "n/a", "na", "none", "null", "-"}
+_PLACEHOLDER_NAMES = {"", "n/a", "na", "none", "null", "-", "--"}
 
 
 def clean_publisher_value(raw: Optional[str]) -> Optional[str]:
@@ -506,3 +506,95 @@ def ensure_publisher_schema(
         logger.warning(f"⚠️ Could not verify/backfill publisher schema: {exc}")
 
     return stats
+
+
+def ensure_cradle_metadata_cache_table(db: Session) -> None:
+    """Create cradle_metadata_cache table idempotently if missing."""
+    db.execute(
+        text(
+            """
+            CREATE TABLE IF NOT EXISTS cradle_metadata_cache (
+                cradle_id TEXT PRIMARY KEY,
+                pub_name TEXT,
+                dimensions TEXT,
+                asset_type TEXT,
+                lang TEXT,
+                updated_at TEXT NOT NULL
+            )
+            """
+        )
+    )
+
+
+def upsert_cradle_metadata_cache(
+    db: Session,
+    items: list[Dict[str, Any]],
+    *,
+    commit: bool = True,
+) -> int:
+    """Upsert My Team Tasks metadata entries into cradle_metadata_cache."""
+    ensure_cradle_metadata_cache_table(db)
+    now_iso = datetime.now(timezone.utc).isoformat()
+    saved = 0
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        cid = str(item.get("cradle_id") or "").strip()
+        if not cid:
+            continue
+        pub_name = clean_publisher_value(item.get("pub_name"))
+        dims = str(item.get("dimensions") or "").strip() or None
+        asset_type = str(item.get("asset_type") or "").strip() or None
+        lang = str(item.get("lang") or "").strip() or None
+        if not any((pub_name, dims, asset_type, lang)):
+            continue
+        db.execute(
+            text(
+                """
+                INSERT INTO cradle_metadata_cache (cradle_id, pub_name, dimensions, asset_type, lang, updated_at)
+                VALUES (:cradle_id, :pub_name, :dimensions, :asset_type, :lang, :updated_at)
+                ON CONFLICT(cradle_id) DO UPDATE SET
+                    pub_name = COALESCE(excluded.pub_name, cradle_metadata_cache.pub_name),
+                    dimensions = COALESCE(excluded.dimensions, cradle_metadata_cache.dimensions),
+                    asset_type = COALESCE(excluded.asset_type, cradle_metadata_cache.asset_type),
+                    lang = COALESCE(excluded.lang, cradle_metadata_cache.lang),
+                    updated_at = excluded.updated_at
+                """
+            ),
+            {
+                "cradle_id": cid,
+                "pub_name": pub_name,
+                "dimensions": dims,
+                "asset_type": asset_type,
+                "lang": lang,
+                "updated_at": now_iso,
+            },
+        )
+        saved += 1
+    if commit:
+        db.commit()
+    return saved
+
+
+def get_cradle_metadata_cache(db: Session, cradle_id: Optional[str]) -> Optional[Dict[str, Any]]:
+    """Fetch cached My Team Tasks metadata for a cradle_id, or None."""
+    cid = str(cradle_id or "").strip()
+    if not cid:
+        return None
+    try:
+        ensure_cradle_metadata_cache_table(db)
+        row = db.execute(
+            text(
+                "SELECT cradle_id, pub_name, dimensions, asset_type, lang, updated_at "
+                "FROM cradle_metadata_cache WHERE cradle_id = :cid"
+            ),
+            {"cid": cid},
+        ).mappings().first()
+        if not row:
+            return None
+        res = dict(row)
+        res["pub_name"] = clean_publisher_value(res.get("pub_name"))
+        return res
+    except Exception as exc:
+        logger.debug(f"Could not read cradle_metadata_cache for {cid}: {exc}")
+        return None

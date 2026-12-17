@@ -948,18 +948,66 @@ class CradleScanner {
         throw new Error("No data rows found in assets table after waiting");
       }
 
-      // Kolumna "Client" w tabeli My Team Tasks — indeks 5 (potwierdzone screenshotem)
-      // Zrzut ekranu udowadnia, że kolumna 'Client' ma indeks 4, a nie 5.
-      // (0=Cradle.ID, 1=M/L, 2=Ext.StudioNr, 3=Ext.JobID, 4=Client, 5=Campaign)
-      const CLIENT_COL = 4;
+      // Dynamicznie wykryj indeksy kolumn po nagłówkach tabeli DataTables (Cradle.ID, Client, Pub.Name)
+      const headerCells = Array.from(
+        assetsTable.querySelectorAll("thead th, thead td")
+      );
+      const headerNames = headerCells.map((th) =>
+        (th.innerText || th.textContent || "").trim().toLowerCase()
+      );
+      const findColIdx = (regex, fallback) => {
+        const idx = headerNames.findIndex((name) => regex.test(name));
+        return idx >= 0 ? idx : fallback;
+      };
+      const CRADLE_ID_COL = findColIdx(/cradle\.?\s*id/, 0);
+      const CLIENT_COL = findColIdx(/^client$/, 4);
+      const PUB_NAME_COL = findColIdx(/pub\.?\s*name|publisher/, -1);
+
+      const isPlaceholderPub = (val) => {
+        const norm = (val || "").trim().toLowerCase();
+        return !norm || ["n/a", "na", "none", "null", "-", "--"].includes(norm);
+      };
 
       // Odczyt filtra klienta RAZ przed pętlą (nie w każdej iteracji — to powodowało opóźnienie)
-      const { cradle_client_filter: clientFilter = "" } = await new Promise(resolve =>
-        chrome.storage.local.get("cradle_client_filter", resolve)
-      );
+      const { cradle_client_filter: clientFilter = "", cradle_pub_name_cache: existingPubCache = {} } =
+        await new Promise((resolve) =>
+          chrome.storage.local.get(["cradle_client_filter", "cradle_pub_name_cache"], resolve)
+        );
       const activeClientFilter = clientFilter.trim();
       if (activeClientFilter) {
         console.log(`[CradleScanner] 🏢 Client filter active: "${activeClientFilter}"`);
+      }
+
+      const updatedPubCache = { ...(existingPubCache || {}) };
+      const cacheSyncItems = [];
+      const nowIso = new Date().toISOString();
+
+      // Zbierz mapę Cradle.ID -> Pub.Name dla wszystkich widocznych wierszy tabeli
+      if (PUB_NAME_COL >= 0) {
+        for (const row of rows) {
+          const rCells = row.querySelectorAll("td");
+          if (rCells.length <= Math.max(CRADLE_ID_COL, PUB_NAME_COL)) continue;
+          const rId = rCells[CRADLE_ID_COL].textContent.trim();
+          const rawPub = (rCells[PUB_NAME_COL].innerText || rCells[PUB_NAME_COL].textContent || "").trim();
+          if (rId && !isPlaceholderPub(rawPub)) {
+            updatedPubCache[rId] = { pub_name: rawPub, updated_at: nowIso };
+            cacheSyncItems.push({ cradle_id: rId, pub_name: rawPub });
+          }
+        }
+        if (cacheSyncItems.length > 0) {
+          // Zachowaj max 500 najnowszych wpisów w chrome.storage.local
+          const keys = Object.keys(updatedPubCache);
+          if (keys.length > 500) {
+            keys.slice(0, keys.length - 500).forEach((k) => delete updatedPubCache[k]);
+          }
+          chrome.storage.local.set({ cradle_pub_name_cache: updatedPubCache });
+          fetch("http://localhost:8001/api/v1/compare/cradle-metadata-cache", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ items: cacheSyncItems }),
+          }).catch(() => {});
+          console.log(`[CradleScanner] 💾 Cached ${cacheSyncItems.length} Pub.Name entries from My Team Tasks`);
+        }
       }
 
       for (let i = 0; i < rows.length; i++) {
@@ -968,7 +1016,7 @@ class CradleScanner {
 
         if (cells.length === 0) continue;
 
-        const cradleId = cells[0].textContent.trim();
+        const cradleId = cells[CRADLE_ID_COL].textContent.trim();
 
         const stateCell = cells[cells.length - 1];
         // Używamy innerText, aby ignorować ukryte przyciski w DOM (np. display: none).
@@ -2423,14 +2471,19 @@ class CradleScanner {
           if (val) { result.dimensions = val; continue; }
         }
 
+        const isPlaceholderPub = (v) => {
+          const norm = (v || "").trim().toLowerCase();
+          return !norm || ["n/a", "na", "none", "null", "-", "--"].includes(norm);
+        };
+
         if (text === 'Publisher Title' && !result.publisherTitle) {
           const val = getVal(el);
-          if (val) { result.publisherTitle = val; continue; }
+          if (val && !isPlaceholderPub(val)) { result.publisherTitle = val; continue; }
         }
 
         if ((text === 'P:' || (text.startsWith('P:') && el.children.length === 0)) && !result.publisherTitle) {
           const val = text === 'P:' ? getVal(el) : text.slice(2).trim();
-          if (val) { result.publisherTitle = val; continue; }
+          if (val && !isPlaceholderPub(val)) { result.publisherTitle = val; continue; }
         }
 
         if (text === 'Publisher Format Name' && !result.publisherFormatName) {
@@ -2479,6 +2532,7 @@ class CradleScanner {
     const spec = {};
     if (extractedMeta.dimensions) spec.dimensions = extractedMeta.dimensions;
     if (extractedMeta.publisherTitle) spec.publisherTitle = extractedMeta.publisherTitle;
+    if (extractedMeta.publisherSource) spec.publisherSource = extractedMeta.publisherSource;
     if (extractedMeta.publisherFormatName) spec.publisherFormatName = extractedMeta.publisherFormatName;
     if (extractedMeta.publisherFileType) spec.publisherFileType = extractedMeta.publisherFileType;
     if (extractedMeta.assetType) spec.assetType = extractedMeta.assetType;
@@ -2509,6 +2563,23 @@ class CradleScanner {
 
     // Extract metadata for file discovery
     const extractedMeta = this.extractAssetMetadata();
+    if (!extractedMeta.publisherTitle) {
+      try {
+        const { cradle_pub_name_cache: pubCache = {} } = await new Promise((resolve) =>
+          chrome.storage.local.get("cradle_pub_name_cache", resolve)
+        );
+        const cachedEntry = pubCache && pubCache[cradleId];
+        if (cachedEntry && cachedEntry.pub_name) {
+          extractedMeta.publisherTitle = cachedEntry.pub_name;
+          extractedMeta.publisherSource = "my_team_tasks";
+          console.log(
+            `[CradleScanner] 💾 Fallback Publisher Title from My Team Tasks cache for ${cradleId}: ${cachedEntry.pub_name}`
+          );
+        }
+      } catch (cacheErr) {
+        console.warn("[CradleScanner] Could not read cradle_pub_name_cache:", cacheErr);
+      }
+    }
     const templateId = extractedMeta.templateId;
     const jobNumber = extractedMeta.jobNumber;
     const langCode = extractedMeta.langCode;

@@ -428,9 +428,12 @@ def _match_dedicated_publisher_profile(
     if registry is None or not cradle_meta:
         return None, False
 
-    pub_title = str(cradle_meta.get("publisher_title") or "").strip().lower()
-    if not pub_title:
+    from services.publisher_service import clean_publisher_value
+
+    cleaned_title = clean_publisher_value(cradle_meta.get("publisher_title"))
+    if not cleaned_title:
         return None, False
+    pub_title = cleaned_title.lower()
 
     pub_format = str(cradle_meta.get("publisher_format_name") or "").strip().lower()
     cradle_dims = str(cradle_meta.get("dimensions") or "").strip().lower()
@@ -553,6 +556,29 @@ def _match_dedicated_publisher_profile(
     return None, False
 
 
+def _infer_publisher_hint_from_filename(
+    name_lower: str, eff_w: Optional[int], eff_h: Optional[int]
+) -> Optional[str]:
+    """
+    Cautious, unambiguous filename-based publisher hint when Cradle metadata
+    is missing or returned a placeholder like 'n/a'.
+    """
+    is_meta_code = "soc_me_vid" in name_lower or any(
+        tok in name_lower for tok in ("meta_feed", "fb_feed", "ig_feed", "meta_reels", "meta_stories")
+    )
+    if not is_meta_code:
+        return None
+    if (eff_w and eff_h and eff_w == eff_h) or "1x1" in name_lower:
+        return "Meta Feed"
+    if (eff_w and eff_h and eff_w * 5 == eff_h * 4) or "4x5" in name_lower:
+        return "Meta Feed"
+    if (eff_w and eff_h and eff_w * 16 == eff_h * 9) or any(
+        tok in name_lower for tok in ("9x16", "reels", "stories")
+    ):
+        return "Meta Stories"
+    return None
+
+
 def infer_spec_params(
     original_name: str,
     width: Optional[int],
@@ -596,6 +622,24 @@ def infer_spec_params(
         has_dims = False
 
     # 3. Dedicated publisher profile lookup from YAML registry metadata
+    from services.publisher_service import clean_publisher_value
+
+    if isinstance(cradle_meta, dict):
+        cleaned_pub = clean_publisher_value(meta.get("publisher_title"))
+        if cleaned_pub:
+            meta["publisher_title"] = cleaned_pub
+        else:
+            meta.pop("publisher_title", None)
+            cached_pub = clean_publisher_value(meta.get("cached_pub_name"))
+            if cached_pub:
+                meta["publisher_title"] = cached_pub
+                meta["publisher_source"] = "my_team_tasks"
+            else:
+                hint_pub = _infer_publisher_hint_from_filename(name_lower, eff_w, eff_h)
+                if hint_pub:
+                    meta["publisher_title"] = hint_pub
+                    meta["publisher_source"] = "filename_hint"
+
     registry = _load_registry()
     dedicated_profile, is_ambiguous = _match_dedicated_publisher_profile(
         registry, meta, eff_w, eff_h

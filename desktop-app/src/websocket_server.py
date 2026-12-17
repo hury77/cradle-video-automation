@@ -635,6 +635,7 @@ class WebSocketServer:
                 "publisher_format_name": ("publisher_format_name", "publisherFormatName"),
                 "publisher_file_type": ("publisher_file_type", "publisherFileType"),
                 "asset_type": ("asset_type", "assetType"),
+                "publisher_source": ("publisher_source", "publisherSource"),
             }
             cradle_spec_metadata = {}
             for snake_key, candidates in spec_key_map.items():
