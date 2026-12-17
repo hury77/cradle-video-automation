@@ -2002,6 +2002,138 @@ def sync_job_publisher_from_profile(
         return None
 
 
+_BROADCAST_OR_STRICT_CTV_MARKERS = (
+    ".tv.",
+    ".hd.",
+    "broadcast",
+    "bvod",
+    "clearcast",
+    "netflix",
+    "disney_plus",
+    "amazon_prime",
+    "hbo_max",
+    "ctv_disney",
+    "alphonso",
+)
+
+_DIGITAL_SOCIAL_PREFIXES = (
+    "google.youtube.",
+    "google.performance_max",
+    "google.pmax.",
+    "meta.",
+    "tiktok.",
+    "linkedin.",
+    "pinterest.",
+    "snapchat.",
+    "x.",
+    "digital.",
+    "social.",
+    "custom.",
+)
+
+
+def _is_digital_social_audio_advisory_profile(
+    profile_id: str,
+    dumped_prof: Dict[str, Any],
+) -> bool:
+    """
+    Return True for Digital/Social/OLV profiles where LUFS and non-clipping True Peak
+    (<= 0.0 dBTP) are advisory recommendations rather than hard Broadcast/CALM specs.
+    """
+    pid = (profile_id or "").strip().lower()
+    if not pid:
+        return False
+    if any(marker in pid for marker in _BROADCAST_OR_STRICT_CTV_MARKERS):
+        return False
+    if not any(pid.startswith(prefix) for prefix in _DIGITAL_SOCIAL_PREFIXES):
+        return False
+
+    rules = dumped_prof.get("rules") or {}
+    lufs_rule = rules.get("audio.loudness.integrated") or {}
+    target = lufs_rule.get("target")
+    if isinstance(target, (int, float)) and not isinstance(target, bool) and float(target) <= -20.0:
+        # EBU R128 (-23 LUFS) / CALM (-24 LKFS) remain strict
+        return False
+    return True
+
+
+def _apply_digital_social_audio_policy(report: Dict[str, Any]) -> None:
+    """
+    For Digital/Social/OLV profiles:
+    - audio.loudness.integrated failure -> REVIEW (advisory normalization target)
+    - audio.true_peak_db in (-1.0, 0.0] dBTP -> REVIEW (headroom exceeded, no clipping)
+    - audio.true_peak_db > 0.0 dBTP -> remains FAIL (real digital clipping > 0 dBFS)
+    """
+    failed_items = report.get("failed_items")
+    if not isinstance(failed_items, list) or not failed_items:
+        return
+
+    review_items = list(report.get("review_items") or [])
+    remaining_failed: List[Dict[str, Any]] = []
+    changed = False
+
+    for item in failed_items:
+        if not isinstance(item, dict):
+            remaining_failed.append(item)
+            continue
+        rule_id = item.get("rule_id")
+        measured = item.get("measured")
+        if rule_id == "audio.loudness.integrated":
+            changed = True
+            updated = dict(item)
+            updated["status"] = "REVIEW"
+            updated["status_label"] = "Do weryfikacji"
+            updated["strength"] = "review"
+            desc = str(updated.get("description") or "").strip()
+            note = "Zalecany cel normalizacji platformy digital/social — zazwyczaj nie blokuje emisji (zweryfikuj ze specyfikacją w Cradle)"
+            updated["description"] = f"{desc} — {note}" if desc else note
+            review_items.append(updated)
+        elif (
+            rule_id == "audio.true_peak_db"
+            and isinstance(measured, (int, float))
+            and not isinstance(measured, bool)
+        ):
+            if float(measured) <= 0.0:
+                changed = True
+                updated = dict(item)
+                updated["status"] = "REVIEW"
+                updated["status_label"] = "Do weryfikacji"
+                updated["strength"] = "review"
+                desc = str(updated.get("description") or "").strip()
+                note = "Przekroczony zalecany zapas True Peak, brak przesteru powyżej 0 dBFS"
+                updated["description"] = f"{desc} — {note}" if desc else note
+                review_items.append(updated)
+            else:
+                changed = True
+                updated = dict(item)
+                desc = str(updated.get("description") or "").strip()
+                note = "Realny przester cyfrowy powyżej 0 dBFS"
+                updated["description"] = f"{desc} — {note}" if desc else note
+                remaining_failed.append(updated)
+        else:
+            remaining_failed.append(item)
+
+    if not changed:
+        return
+
+    report["failed_items"] = remaining_failed
+    report["review_items"] = review_items
+    if not remaining_failed and review_items and report.get("verdict") == "FAIL":
+        report["verdict"] = "REVIEW"
+        report["status_label"] = "Wymaga weryfikacji"
+        rev_word = _baseline_pl_noun(len(review_items), "uwaga", "uwagi", "uwag")
+        report["summary"] = (
+            f"Plik wymaga ręcznej weryfikacji: {len(review_items)} {rev_word} do weryfikacji."
+        )
+    elif remaining_failed and report.get("verdict") == "FAIL":
+        err_word = _baseline_pl_noun(len(remaining_failed), "błąd", "błędy", "błędów")
+        rev_word = _baseline_pl_noun(len(review_items), "uwagę", "uwagi", "uwag")
+        report["summary"] = (
+            f"Plik nie spełnia wymagań specyfikacji: wykryto {len(remaining_failed)} {err_word} "
+            f"oraz {len(review_items)} {rev_word} do weryfikacji."
+        )
+
+
 def _baseline_pl_noun(count: int, singular: str, plural_few: str, plural_many: str) -> str:
     if count == 1:
         return singular
@@ -2184,6 +2316,8 @@ def evaluate_emission_file(
         report["profile_source_type"] = profile_source_type
         if profile_source_type == "inferred_campaign_baseline" and not source_url:
             _apply_baseline_audio_review_fallback(report)
+        elif _is_digital_social_audio_advisory_profile(profile_id, dumped_prof):
+            _apply_digital_social_audio_policy(report)
         if source_url and isinstance(report.get("flags"), list):
             report["flags"] = [
                 flag

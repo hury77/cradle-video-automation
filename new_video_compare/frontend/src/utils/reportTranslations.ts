@@ -115,7 +115,19 @@ export function translateSpecCheckDescription(
     .replace(/\bjedno z:/gi, "one of:")
     .replace(/(^|:\s*)tak(?=\s*(?:[;,)]|$))/gi, "$1yes")
     .replace(/(^|:\s*)nie(?=\s*(?:[;,)]|$))/gi, "$1no")
-    .replace(/(^|:\s*)brak(?=\s*(?:[;,)]|$))/gi, "$1none");
+    .replace(/(^|:\s*)brak(?=\s*(?:[;,)]|$))/gi, "$1none")
+    .replace(
+      "Zalecany cel normalizacji platformy digital/social — zazwyczaj nie blokuje emisji (zweryfikuj ze specyfikacją w Cradle)",
+      "Recommended digital/social platform normalization target — usually does not block delivery (verify with Cradle spec)"
+    )
+    .replace(
+      "Przekroczony zalecany zapas True Peak, brak przesteru powyżej 0 dBFS",
+      "Recommended True Peak headroom exceeded, no clipping above 0 dBFS"
+    )
+    .replace(
+      "Realny przester cyfrowy powyżej 0 dBFS",
+      "Actual digital clipping above 0 dBFS"
+    );
 }
 
 export function translateSpecSummary(

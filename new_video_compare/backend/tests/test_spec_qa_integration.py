@@ -1577,7 +1577,7 @@ def test_alphonso_lg_ad_solutions_profile_and_baseline_audio_review(tmp_path, mo
             file_extension=".mp4",
             file_size_bytes=8,
             facts={
-                "container.format": "mp4",
+                "container.format": "mov,mp4,m4a,3gp,3g2,mj2",
                 "video.codec": "h264",
                 "video.pix_fmt": "yuv420p",
                 "video.resolution": "1920x1080",
@@ -1690,7 +1690,7 @@ def test_netflix_official_spec_profile_validation_and_evaluate(tmp_path, monkeyp
             file_extension=".mp4",
             file_size_bytes=8,
             facts={
-                "container.format": "mp4",
+                "container.format": "mov,mp4,m4a,3gp,3g2,mj2",
                 "video.codec": "h264",
                 "video.pix_fmt": "yuv420p",
                 "video.resolution": "1920x1080",
@@ -1740,6 +1740,83 @@ def test_netflix_official_spec_profile_validation_and_evaluate(tmp_path, monkeyp
     assert rep_fail["verdict"] == "FAIL"
     failed_ids = {i["rule_id"] for i in rep_fail["failed_items"]}
     assert {"video.bitrate_kbps", "audio.loudness.integrated", "audio.true_peak_db"} <= failed_ids
+
+
+def test_digital_social_audio_advisory_vs_strict_netflix(tmp_path, monkeypatch):
+    from engine.schema import Domain, FactSet
+    from services import spec_qa_service
+
+    fake_video = tmp_path / "yt_spot.mp4"
+    fake_video.write_bytes(b"fake-mp4")
+
+    def _make_fake_extractor(lufs: float, true_peak: float):
+        facts = FactSet(
+            schema_version="1.0",
+            domain=Domain.VIDEO,
+            file_extension=".mp4",
+            file_size_bytes=8,
+            facts={
+                "container.format": "mov,mp4,m4a,3gp,3g2,mj2",
+                "video.codec": "h264",
+                "video.pix_fmt": "yuv420p",
+                "video.resolution": "1920x1080",
+                "video.aspect_ratio": "16:9",
+                "video.fps": "25/1",
+                "video.bitrate_kbps": 10000,
+                "video.duration_s": 30.0,
+                "audio.present": True,
+                "audio.codec": "aac",
+                "audio.sample_rate_hz": 48000,
+                "audio.channels": 2,
+                "audio.loudness.integrated": lufs,
+                "audio.true_peak_db": true_peak,
+            },
+            raw_probe={},
+            extraction_errors=[],
+        )
+
+        class _FakeExtractor:
+            domain = Domain.VIDEO
+
+            def __init__(self, *args, **kwargs):
+                pass
+
+            def extract(self, file_path: str):
+                return facts
+
+        return _FakeExtractor
+
+    # 1. YouTube In-Stream with -11.1 LUFS and -0.4 dBTP -> REVIEW (0 FAIL, 2 REVIEW)
+    monkeypatch.setattr("domains.video.extractor.VideoExtractor", _make_fake_extractor(-11.1, -0.4))
+    rep_yt_rev = spec_qa_service.evaluate_emission_file(
+        str(fake_video), "google.youtube.instream.16x9", expected_duration_s=30.0
+    )
+    assert rep_yt_rev["verdict"] == "REVIEW"
+    assert rep_yt_rev["failed_items"] == []
+    assert {i["rule_id"] for i in rep_yt_rev["review_items"]} == {
+        "audio.loudness.integrated",
+        "audio.true_peak_db",
+    }
+
+    # 2. YouTube In-Stream with -11.5 LUFS and +0.4 dBTP -> FAIL (clipping > 0.0 dBTP blocks)
+    monkeypatch.setattr("domains.video.extractor.VideoExtractor", _make_fake_extractor(-11.5, 0.4))
+    rep_yt_fail = spec_qa_service.evaluate_emission_file(
+        str(fake_video), "google.youtube.instream.16x9", expected_duration_s=30.0
+    )
+    assert rep_yt_fail["verdict"] == "FAIL"
+    assert {i["rule_id"] for i in rep_yt_fail["failed_items"]} == {"audio.true_peak_db"}
+    assert {i["rule_id"] for i in rep_yt_fail["review_items"]} == {"audio.loudness.integrated"}
+
+    # 3. Netflix CALM with -14.0 LUFS / -1.0 dBTP -> stays FAIL
+    monkeypatch.setattr("domains.video.extractor.VideoExtractor", _make_fake_extractor(-14.0, -1.0))
+    rep_nf = spec_qa_service.evaluate_emission_file(
+        str(fake_video), "custom.netflix.digital", expected_duration_s=30.0
+    )
+    assert rep_nf["verdict"] == "FAIL"
+    assert {"audio.loudness.integrated", "audio.true_peak_db"} <= {
+        i["rule_id"] for i in rep_nf["failed_items"]
+    }
+
 
 
 
