@@ -167,7 +167,7 @@ describe("SpecReportCard", () => {
       <SpecReportCard
         report={{
           ...sampleReport,
-          source_url: "https://example.com/spec",
+          source_url: "https://support.google.com/youtube/answer/1722171",
           failed_items: [
             {
               ...sampleReport.failed_items[0],
@@ -206,7 +206,7 @@ describe("SpecReportCard", () => {
       <SpecReportCard
         report={{
           ...sampleReport,
-          source_url: "https://example.com/spec",
+          source_url: "https://support.google.com/youtube/answer/1722171",
           failed_items: [
             {
               ...sampleReport.failed_items[0],
@@ -376,5 +376,18 @@ describe("SpecReportCard", () => {
       />
     );
     expect(screen.queryByTestId("spec-baseline-template-badge")).not.toBeInTheDocument();
+  });
+
+  it("does not render Specification Source link for placeholder example.com URLs", () => {
+    render(
+      <SpecReportCard
+        report={{
+          ...sampleReport,
+          source_url: "https://example.com/specs/video/digital-olv-16x9",
+        }}
+        lang="EN"
+      />
+    );
+    expect(screen.queryByText(/Specification Source/i)).not.toBeInTheDocument();
   });
 });

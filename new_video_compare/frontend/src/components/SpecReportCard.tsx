@@ -175,9 +175,29 @@ const SpecReportCard: React.FC<SpecReportCardProps> = ({
     report.source_url ||
     (report as { profile?: { source_url?: string | null } }).profile?.source_url ||
     "";
-  const safeSourceUrl = /^https?:\/\//i.test(rawSourceUrl.trim())
-    ? rawSourceUrl.trim()
-    : null;
+  const safeSourceUrl = (() => {
+    const trimmed = rawSourceUrl.trim();
+    if (!/^https?:\/\//i.test(trimmed) || /todo/i.test(trimmed)) {
+      return null;
+    }
+    try {
+      const host = new URL(trimmed).hostname.toLowerCase();
+      if (
+        !host ||
+        ["example.com", "example.org", "example.net", "localhost", "127.0.0.1", "0.0.0.0"].includes(host) ||
+        host.endsWith(".example.com") ||
+        host.endsWith(".example.org") ||
+        host.endsWith(".example.net") ||
+        host.endsWith(".localhost") ||
+        host.endsWith(".local")
+      ) {
+        return null;
+      }
+      return trimmed;
+    } catch {
+      return null;
+    }
+  })();
   const isBaselineTemplate =
     report.profile_source_type === "inferred_campaign_baseline" && !safeSourceUrl;
   const visibleFlags = (report.flags || []).filter(

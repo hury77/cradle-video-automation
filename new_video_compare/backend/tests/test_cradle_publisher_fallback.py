@@ -126,3 +126,98 @@ def test_cradle_metadata_cache_and_auto_pair_replaces_na_for_1611529(tmp_path, m
             assert job.publisher == "Meta Feed"
     finally:
         app.dependency_overrides.clear()
+
+
+def test_youtube_non_skippable_and_compound_prefix_matching():
+    for title in ("YouTube Non-skippable", "YouTube Unskippable", "YouTube Bumper", "YouTube Live"):
+        pid, dur = infer_spec_params(
+            "1611371_youtube_030s_16x9_emis.mp4",
+            1920,
+            1080,
+            "MP4",
+            "h264",
+            cradle_meta={"publisher_title": title, "dimensions": "030s_16x9", "asset_type": "Olv"},
+        )
+        assert pid == "google.youtube.instream.16x9"
+        assert dur == 30.0
+
+
+def test_evaluate_emission_file_filters_placeholder_source_urls(tmp_path, monkeypatch):
+    from engine.schema import Domain, FactSet
+    from services import spec_qa_service
+
+    fake_video = tmp_path / "yt_emis.mp4"
+    fake_video.write_bytes(b"fake-mp4")
+
+    fake_facts = FactSet(
+        schema_version="1.0",
+        domain=Domain.VIDEO,
+        file_extension=".mp4",
+        file_size_bytes=8,
+        facts={
+            "container.format": "mp4",
+            "video.codec": "h264",
+            "video.pix_fmt": "yuv420p",
+            "video.resolution": "1920x1080",
+            "video.aspect_ratio": "16:9",
+            "video.fps": "25/1",
+            "video.duration_s": 30.0,
+            "audio.present": True,
+            "audio.codec": "aac",
+            "audio.sample_rate_hz": 48000,
+            "audio.channels": 2,
+            "audio.loudness.integrated": -14.0,
+            "audio.true_peak_db": -1.5,
+        },
+        raw_probe={},
+        extraction_errors=[],
+    )
+
+    class _FakeExtractor:
+        domain = Domain.VIDEO
+
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def extract(self, file_path: str):
+            return fake_facts
+
+    monkeypatch.setattr("domains.video.extractor.VideoExtractor", _FakeExtractor)
+
+    # 1. Placeholder example.com URL in custom YAML -> filtered to None
+    (tmp_path / "digital_olv_placeholder.yaml").write_text(
+        """
+profile_id: digital.olv.placeholder
+domain: video
+version: 1.0.0
+description: Placeholder test
+source:
+  url: "https://example.com/specs/video/digital-olv-16x9"
+  files: []
+review:
+  reviewed_by: qa
+  reviewed_on: '2026-12-01'
+  valid_months: 6
+rules:
+  container.format:
+    allowed: ["mp4"]
+    strength: required
+    on_missing: fail
+variants: []
+safe_zones: []
+""",
+        encoding="utf-8",
+    )
+    rep_placeholder = spec_qa_service.evaluate_emission_file(
+        str(fake_video), "digital.olv.placeholder", expected_duration_s=30.0, profiles_dir=tmp_path
+    )
+    assert rep_placeholder["source_url"] is None
+    assert rep_placeholder["source_verified"] is False
+
+    # 2. Real YouTube URL -> preserved
+    rep_real = spec_qa_service.evaluate_emission_file(
+        str(fake_video), "google.youtube.instream.16x9", expected_duration_s=30.0
+    )
+    assert rep_real["source_url"] == "https://support.google.com/youtube/answer/1722171"
+    assert rep_real["source_verified"] is True
+

@@ -384,7 +384,7 @@ def _format_keyword_score(pub_format: str, meta: Dict[str, Any]) -> Tuple[int, b
 
     if meta_formats:
         if not pub_format:
-            return 0, True
+            return 0, False
         if pub_format in meta_formats:
             return 4, False
         if pub_format in meta_list_formats:
@@ -411,6 +411,38 @@ def _format_keyword_score(pub_format: str, meta: Dict[str, Any]) -> Tuple[int, b
             return 2, False
 
     return 0, False
+
+
+_PLACEHOLDER_SPEC_HOSTS = {
+    "example.com",
+    "example.org",
+    "example.net",
+    "localhost",
+    "127.0.0.1",
+    "0.0.0.0",
+}
+
+
+def is_valid_public_spec_url(raw_url: Any) -> bool:
+    """Return True only for real http(s) spec URLs (rejects example.*, localhost, TODO)."""
+    if not isinstance(raw_url, str):
+        return False
+    candidate = raw_url.strip()
+    if not candidate or not re.match(r"^https?://", candidate, re.IGNORECASE):
+        return False
+    if "todo" in candidate.lower():
+        return False
+    try:
+        from urllib.parse import urlparse
+
+        host = (urlparse(candidate).hostname or "").strip().lower()
+    except Exception:
+        return False
+    if not host or host in _PLACEHOLDER_SPEC_HOSTS:
+        return False
+    if host.endswith((".example.com", ".example.org", ".example.net", ".localhost", ".local")):
+        return False
+    return True
 
 
 def _match_dedicated_publisher_profile(
@@ -463,11 +495,21 @@ def _match_dedicated_publisher_profile(
         meta_titles = _norm_meta_values(meta.get("publisher_title"))
         meta_aliases = _norm_meta_values(meta.get("publisher_aliases"))
         if pub_title in meta_titles:
-            score = 2
+            score = 200
         elif pub_title in meta_aliases:
-            score = 1
+            score = 150
         else:
-            continue
+            # Word-boundary / prefix match for compound names (e.g. "YouTube Non-skippable" -> "YouTube")
+            best_partial_len = 0
+            for cand in meta_titles + meta_aliases:
+                if len(cand) < 3:
+                    continue
+                if re.search(rf"(?<![a-z0-9]){re.escape(cand)}(?![a-z0-9])", pub_title):
+                    if len(cand) > best_partial_len:
+                        best_partial_len = len(cand)
+            if best_partial_len == 0:
+                continue
+            score = 100 + min(best_partial_len, 40)
 
         fmt_score, fmt_conflict = _format_keyword_score(pub_format, meta)
         if fmt_conflict:
@@ -2121,7 +2163,8 @@ def evaluate_emission_file(
             or pub_meta.get("source_url")
             or ""
         )
-        source_url = str(raw_source_url).strip()
+        candidate_url = str(raw_source_url).strip()
+        source_url = candidate_url if is_valid_public_spec_url(candidate_url) else ""
         report["source_url"] = source_url or None
         report["source_verified"] = bool(source_url)
 
