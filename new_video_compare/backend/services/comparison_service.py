@@ -1155,6 +1155,19 @@ class ComparisonService:
         # Add Spec QA report to report_data and ComparisonJob
         spec_qa_data = clean_results.get("spec_qa_report") or job.spec_qa_report
         if spec_qa_data:
+            acc_loudness = (
+                (audio_result.get("loudness") or {}).get("acceptance")
+                if isinstance(audio_result, dict)
+                else None
+            )
+            if isinstance(acc_loudness, dict):
+                from .spec_qa_service import annotate_acceptance_audio_origin
+
+                annotate_acceptance_audio_origin(
+                    spec_qa_data,
+                    acceptance_lufs=acc_loudness.get("integrated_lufs"),
+                    acceptance_true_peak_db=acc_loudness.get("true_peak_db"),
+                )
             report_data["spec_qa"] = spec_qa_data
             job.spec_qa_report = spec_qa_data
 

@@ -494,7 +494,14 @@ def _match_dedicated_publisher_profile(
 
         meta_titles = _norm_meta_values(meta.get("publisher_title"))
         meta_aliases = _norm_meta_values(meta.get("publisher_aliases"))
-        if pub_title in meta_titles:
+        meta_canonical = _norm_meta_values(meta.get("canonical_publishers"))
+        if (
+            pub_format
+            and pub_title in meta_canonical
+            and (pub_format in meta_aliases or f"{pub_title} {pub_format}" in meta_aliases)
+        ):
+            score = 220
+        elif pub_title in meta_titles:
             score = 200
         elif pub_title in meta_aliases:
             score = 150
@@ -2057,12 +2064,39 @@ def _is_digital_social_audio_advisory_profile(
     return True
 
 
+def _recompute_report_summary(report: Dict[str, Any]) -> None:
+    """Recompute verdict, status_label, and summary from failed_items and review_items."""
+    failed_items = report.get("failed_items") or []
+    review_items = report.get("review_items") or []
+    if failed_items:
+        report["verdict"] = "FAIL"
+        report["status_label"] = "Niezgodny ze specyfikacją"
+        err_word = _baseline_pl_noun(len(failed_items), "błąd", "błędy", "błędów")
+        if review_items:
+            rev_word = _baseline_pl_noun(len(review_items), "uwagę", "uwagi", "uwag")
+            report["summary"] = (
+                f"Plik nie spełnia wymagań specyfikacji: wykryto {len(failed_items)} {err_word} "
+                f"oraz {len(review_items)} {rev_word} do weryfikacji."
+            )
+        else:
+            report["summary"] = (
+                f"Plik nie spełnia wymagań specyfikacji: wykryto {len(failed_items)} {err_word}."
+            )
+    elif review_items:
+        report["verdict"] = "REVIEW"
+        report["status_label"] = "Wymaga weryfikacji"
+        rev_word = _baseline_pl_noun(len(review_items), "uwaga", "uwagi", "uwag")
+        report["summary"] = (
+            f"Plik wymaga ręcznej weryfikacji: {len(review_items)} {rev_word} do weryfikacji."
+        )
+
+
 def _apply_digital_social_audio_policy(report: Dict[str, Any]) -> None:
     """
     For Digital/Social/OLV profiles:
     - audio.loudness.integrated failure -> REVIEW (advisory normalization target)
-    - audio.true_peak_db in (-1.0, 0.0] dBTP -> REVIEW (headroom exceeded, no clipping)
-    - audio.true_peak_db > 0.0 dBTP -> remains FAIL (real digital clipping > 0 dBFS)
+    - audio.true_peak_db in (-1.0, +1.0] dBTP -> REVIEW (inter-sample peaks, usually non-blocking)
+    - audio.true_peak_db > +1.0 dBTP -> remains FAIL (severe digital clipping > +1.0 dBTP)
     """
     failed_items = report.get("failed_items")
     if not isinstance(failed_items, list) or not failed_items:
@@ -2093,21 +2127,21 @@ def _apply_digital_social_audio_policy(report: Dict[str, Any]) -> None:
             and isinstance(measured, (int, float))
             and not isinstance(measured, bool)
         ):
-            if float(measured) <= 0.0:
+            if float(measured) <= 1.0:
                 changed = True
                 updated = dict(item)
                 updated["status"] = "REVIEW"
                 updated["status_label"] = "Do weryfikacji"
                 updated["strength"] = "review"
                 desc = str(updated.get("description") or "").strip()
-                note = "Przekroczony zalecany zapas True Peak, brak przesteru powyżej 0 dBFS"
+                note = "Przekroczony zalecany zapas True Peak (możliwe szczyty międzypróbkowe) — zazwyczaj nie blokuje emisji digital/YouTube; zalecany odsłuch"
                 updated["description"] = f"{desc} — {note}" if desc else note
                 review_items.append(updated)
             else:
                 changed = True
                 updated = dict(item)
                 desc = str(updated.get("description") or "").strip()
-                note = "Realny przester cyfrowy powyżej 0 dBFS"
+                note = "Silny przester cyfrowy powyżej +1.0 dBTP"
                 updated["description"] = f"{desc} — {note}" if desc else note
                 remaining_failed.append(updated)
         else:
@@ -2118,20 +2152,89 @@ def _apply_digital_social_audio_policy(report: Dict[str, Any]) -> None:
 
     report["failed_items"] = remaining_failed
     report["review_items"] = review_items
-    if not remaining_failed and review_items and report.get("verdict") == "FAIL":
-        report["verdict"] = "REVIEW"
-        report["status_label"] = "Wymaga weryfikacji"
-        rev_word = _baseline_pl_noun(len(review_items), "uwaga", "uwagi", "uwag")
-        report["summary"] = (
-            f"Plik wymaga ręcznej weryfikacji: {len(review_items)} {rev_word} do weryfikacji."
-        )
-    elif remaining_failed and report.get("verdict") == "FAIL":
-        err_word = _baseline_pl_noun(len(remaining_failed), "błąd", "błędy", "błędów")
-        rev_word = _baseline_pl_noun(len(review_items), "uwagę", "uwagi", "uwag")
-        report["summary"] = (
-            f"Plik nie spełnia wymagań specyfikacji: wykryto {len(remaining_failed)} {err_word} "
-            f"oraz {len(review_items)} {rev_word} do weryfikacji."
-        )
+    if report.get("verdict") == "FAIL":
+        _recompute_report_summary(report)
+
+
+def _apply_non_skippable_ctv_duration_review(report: Dict[str, Any], profile_id: str) -> None:
+    """
+    For google.youtube.non_skippable.16x9, 16-30s spots are allowed only for CTV
+    in 16:9 landscape orientation, so promote passing duration_s > 15.0 to REVIEW.
+    """
+    if profile_id != "google.youtube.non_skippable.16x9":
+        return
+    passed_items = report.get("passed_items")
+    if not isinstance(passed_items, list) or not passed_items:
+        return
+
+    review_items = list(report.get("review_items") or [])
+    remaining_passed: List[Dict[str, Any]] = []
+    changed = False
+    note = "Długość 16–30 s dozwolona wyłącznie dla emisji CTV w orientacji poziomej 16:9 — potwierdź zakup mediowy"
+
+    for item in passed_items:
+        if (
+            isinstance(item, dict)
+            and item.get("rule_id") == "video.duration_s"
+            and isinstance(item.get("measured"), (int, float))
+            and not isinstance(item.get("measured"), bool)
+            and 15.0 < float(item["measured"]) <= 30.0
+        ):
+            changed = True
+            updated = dict(item)
+            updated["status"] = "REVIEW"
+            updated["status_label"] = "Do weryfikacji"
+            updated["strength"] = "review"
+            desc = str(updated.get("description") or "").strip()
+            updated["description"] = f"{desc} — {note}" if desc else note
+            review_items.append(updated)
+        else:
+            remaining_passed.append(item)
+
+    if not changed:
+        return
+
+    report["passed_items"] = remaining_passed
+    report["review_items"] = review_items
+    if report.get("verdict") in ("PASS", "FAIL", "REVIEW"):
+        _recompute_report_summary(report)
+
+
+def annotate_acceptance_audio_origin(
+    report: Dict[str, Any],
+    acceptance_lufs: Optional[float] = None,
+    acceptance_true_peak_db: Optional[float] = None,
+) -> None:
+    """
+    Annotate REVIEW/FAIL audio items when the same loudness or true peak level
+    was already present in the Acceptance file (difference <= 0.1 dB/LU).
+    """
+    if not isinstance(report, dict):
+        return
+    if acceptance_lufs is None and acceptance_true_peak_db is None:
+        return
+
+    origin_note = "taki sam poziom występował już w pliku Acceptance (kwestia mastera, nie eksportu Emission)"
+    for section in ("failed_items", "review_items"):
+        items = report.get(section)
+        if not isinstance(items, list):
+            continue
+        for item in items:
+            if not isinstance(item, dict):
+                continue
+            rule_id = item.get("rule_id")
+            measured = item.get("measured")
+            if not isinstance(measured, (int, float)) or isinstance(measured, bool):
+                continue
+            ref_val: Optional[float] = None
+            if rule_id == "audio.loudness.integrated" and acceptance_lufs is not None:
+                ref_val = float(acceptance_lufs)
+            elif rule_id == "audio.true_peak_db" and acceptance_true_peak_db is not None:
+                ref_val = float(acceptance_true_peak_db)
+            if ref_val is not None and abs(float(measured) - ref_val) <= 0.1:
+                desc = str(item.get("description") or "").strip()
+                if origin_note not in desc:
+                    item["description"] = f"{desc} — {origin_note}" if desc else origin_note
 
 
 def _baseline_pl_noun(count: int, singular: str, plural_few: str, plural_many: str) -> str:
@@ -2211,6 +2314,8 @@ def evaluate_emission_file(
     profiles_dir: Optional[Path] = None,
     job: Any = None,
     db: Any = None,
+    acceptance_lufs: Optional[float] = None,
+    acceptance_true_peak_db: Optional[float] = None,
 ) -> Dict[str, Any]:
     """
     Evaluate an emission video file against a spec-qa-engine profile and return
@@ -2318,6 +2423,12 @@ def evaluate_emission_file(
             _apply_baseline_audio_review_fallback(report)
         elif _is_digital_social_audio_advisory_profile(profile_id, dumped_prof):
             _apply_digital_social_audio_policy(report)
+        _apply_non_skippable_ctv_duration_review(report, profile_id)
+        annotate_acceptance_audio_origin(
+            report,
+            acceptance_lufs=acceptance_lufs,
+            acceptance_true_peak_db=acceptance_true_peak_db,
+        )
         if source_url and isinstance(report.get("flags"), list):
             report["flags"] = [
                 flag

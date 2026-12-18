@@ -1406,7 +1406,7 @@ def test_evaluate_emission_file_concise_descriptions_and_source_url_for_x_vertic
         file_extension=".mp4",
         file_size_bytes=1024,
         facts={
-            "container.format": "mp4",
+            "container.format": "mov,mp4,m4a,3gp,3g2,mj2",
             "video.codec": "h264",
             "video.resolution": "1080x1920",
             "video.fps": "30/1",
@@ -1786,8 +1786,8 @@ def test_digital_social_audio_advisory_vs_strict_netflix(tmp_path, monkeypatch):
 
         return _FakeExtractor
 
-    # 1. YouTube In-Stream with -11.1 LUFS and -0.4 dBTP -> REVIEW (0 FAIL, 2 REVIEW)
-    monkeypatch.setattr("domains.video.extractor.VideoExtractor", _make_fake_extractor(-11.1, -0.4))
+    # 1. YouTube In-Stream with -11.1 LUFS and +0.5 dBTP -> REVIEW (0 FAIL, 2 REVIEW)
+    monkeypatch.setattr("domains.video.extractor.VideoExtractor", _make_fake_extractor(-11.1, 0.5))
     rep_yt_rev = spec_qa_service.evaluate_emission_file(
         str(fake_video), "google.youtube.instream.16x9", expected_duration_s=30.0
     )
@@ -1798,8 +1798,8 @@ def test_digital_social_audio_advisory_vs_strict_netflix(tmp_path, monkeypatch):
         "audio.true_peak_db",
     }
 
-    # 2. YouTube In-Stream with -11.5 LUFS and +0.4 dBTP -> FAIL (clipping > 0.0 dBTP blocks)
-    monkeypatch.setattr("domains.video.extractor.VideoExtractor", _make_fake_extractor(-11.5, 0.4))
+    # 2. YouTube In-Stream with -11.5 LUFS and +1.2 dBTP -> FAIL (severe clipping > +1.0 dBTP blocks)
+    monkeypatch.setattr("domains.video.extractor.VideoExtractor", _make_fake_extractor(-11.5, 1.2))
     rep_yt_fail = spec_qa_service.evaluate_emission_file(
         str(fake_video), "google.youtube.instream.16x9", expected_duration_s=30.0
     )
@@ -1816,6 +1816,89 @@ def test_digital_social_audio_advisory_vs_strict_netflix(tmp_path, monkeypatch):
     assert {"audio.loudness.integrated", "audio.true_peak_db"} <= {
         i["rule_id"] for i in rep_nf["failed_items"]
     }
+
+
+def test_youtube_non_skippable_profile_matching_and_acceptance_origin(tmp_path, monkeypatch):
+    from engine.schema import Domain, FactSet
+    from services import spec_qa_service
+
+    # 1. YOUTUBE + Non-skippable in-stream ads -> google.youtube.non_skippable.16x9
+    pid, dur = spec_qa_service.infer_spec_params(
+        "CDYOUTUBE-CORSA_LGFRB_CANone_SZ30s_16x9_PROpel-OPEL_FMVideo_FF1704153.mp4_emis.mp4",
+        1920,
+        1080,
+        "MP4",
+        "h264",
+        cradle_meta={
+            "publisher_title": "YOUTUBE",
+            "publisher_format_name": "Non-skippable in-stream ads",
+            "dimensions": "30s_16x9",
+            "asset_type": "Video",
+        },
+    )
+    assert pid == "google.youtube.non_skippable.16x9"
+    assert dur == 30.0
+
+    fake_video = tmp_path / "yt_nonskip.mp4"
+    fake_video.write_bytes(b"fake-mp4")
+
+    facts = FactSet(
+        schema_version="1.0",
+        domain=Domain.VIDEO,
+        file_extension=".mp4",
+        file_size_bytes=8,
+        facts={
+            "container.format": "mov,mp4,m4a,3gp,3g2,mj2",
+            "video.codec": "h264",
+            "video.pix_fmt": "yuv420p",
+            "video.resolution": "1920x1080",
+            "video.aspect_ratio": "16:9",
+            "video.fps": "25/1",
+            "video.bitrate_kbps": 16479,
+            "video.duration_s": 30.0,
+            "audio.present": True,
+            "audio.codec": "aac",
+            "audio.sample_rate_hz": 48000,
+            "audio.channels": 2,
+            "audio.loudness.integrated": -10.1,
+            "audio.true_peak_db": 0.5,
+        },
+        raw_probe={},
+        extraction_errors=[],
+    )
+
+    class _FakeExtractor:
+        domain = Domain.VIDEO
+
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def extract(self, file_path: str):
+            return facts
+
+    monkeypatch.setattr("domains.video.extractor.VideoExtractor", _FakeExtractor)
+
+    rep = spec_qa_service.evaluate_emission_file(
+        str(fake_video),
+        "google.youtube.non_skippable.16x9",
+        expected_duration_s=30.0,
+        acceptance_lufs=-10.1,
+        acceptance_true_peak_db=0.5,
+    )
+    assert rep["profile_id"] == "google.youtube.non_skippable.16x9"
+    assert rep["source_url"] == "https://support.google.com/google-ads/answer/11462260"
+    assert [sz["name"] for sz in rep["safe_zones"]] == ["youtube_instream_safe"]
+    assert rep["verdict"] == "REVIEW"
+    assert rep["failed_items"] == []
+    review_by_id = {i["rule_id"]: i for i in rep["review_items"]}
+    assert set(review_by_id) == {
+        "audio.loudness.integrated",
+        "audio.true_peak_db",
+        "video.duration_s",
+    }
+    assert "taki sam poziom występował już w pliku Acceptance" in review_by_id["audio.true_peak_db"]["description"]
+    assert "taki sam poziom występował już w pliku Acceptance" in review_by_id["audio.loudness.integrated"]["description"]
+    assert "CTV" in review_by_id["video.duration_s"]["description"]
 
 
 

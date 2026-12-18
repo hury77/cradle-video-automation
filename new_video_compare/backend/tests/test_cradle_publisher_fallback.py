@@ -129,7 +129,12 @@ def test_cradle_metadata_cache_and_auto_pair_replaces_na_for_1611529(tmp_path, m
 
 
 def test_youtube_non_skippable_and_compound_prefix_matching():
-    for title in ("YouTube Non-skippable", "YouTube Unskippable", "YouTube Bumper", "YouTube Live"):
+    for title, expected_pid in (
+        ("YouTube Non-skippable", "google.youtube.non_skippable.16x9"),
+        ("YouTube Unskippable", "google.youtube.non_skippable.16x9"),
+        ("YouTube Bumper", "google.youtube.instream.16x9"),
+        ("YouTube Live", "google.youtube.instream.16x9"),
+    ):
         pid, dur = infer_spec_params(
             "1611371_youtube_030s_16x9_emis.mp4",
             1920,
@@ -138,7 +143,7 @@ def test_youtube_non_skippable_and_compound_prefix_matching():
             "h264",
             cradle_meta={"publisher_title": title, "dimensions": "030s_16x9", "asset_type": "Olv"},
         )
-        assert pid == "google.youtube.instream.16x9"
+        assert pid == expected_pid
         assert dur == 30.0
 
 

@@ -121,12 +121,28 @@ export function translateSpecCheckDescription(
       "Recommended digital/social platform normalization target — usually does not block delivery (verify with Cradle spec)"
     )
     .replace(
+      "Przekroczony zalecany zapas True Peak (możliwe szczyty międzypróbkowe) — zazwyczaj nie blokuje emisji digital/YouTube; zalecany odsłuch",
+      "Recommended True Peak headroom exceeded (possible inter-sample peaks) — usually does not block digital/YouTube delivery; listening check recommended"
+    )
+    .replace(
       "Przekroczony zalecany zapas True Peak, brak przesteru powyżej 0 dBFS",
       "Recommended True Peak headroom exceeded, no clipping above 0 dBFS"
     )
     .replace(
+      "Silny przester cyfrowy powyżej +1.0 dBTP",
+      "Severe digital clipping above +1.0 dBTP"
+    )
+    .replace(
       "Realny przester cyfrowy powyżej 0 dBFS",
       "Actual digital clipping above 0 dBFS"
+    )
+    .replace(
+      "Długość 16–30 s dozwolona wyłącznie dla emisji CTV w orientacji poziomej 16:9 — potwierdź zakup mediowy",
+      "Duration 16–30s is allowed only for CTV delivery in 16:9 landscape orientation — confirm media buy"
+    )
+    .replace(
+      "taki sam poziom występował już w pliku Acceptance (kwestia mastera, nie eksportu Emission)",
+      "same level was already present in the Acceptance file (master issue, not Emission export)"
     );
 }
 
