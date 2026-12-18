@@ -212,7 +212,7 @@ const SpecReportCard: React.FC<SpecReportCardProps> = ({
       data-testid="spec-report-card"
     >
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 pb-4 border-b border-slate-200/80 dark:border-white/10">
-        <div>
+        <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-2.5">
             <h3 className="text-base font-black text-slate-900 dark:text-white tracking-tight">
               {lang === "EN"
@@ -251,14 +251,14 @@ const SpecReportCard: React.FC<SpecReportCardProps> = ({
             </p>
           )}
         </div>
-        <div className="flex items-center gap-3 text-xs font-bold">
-          <span className="text-rose-600 dark:text-rose-400">
+        <div className="flex shrink-0 items-center gap-3 text-xs font-bold">
+          <span className="whitespace-nowrap text-rose-600 dark:text-rose-400">
             {lang === "EN" ? "Errors" : "Błędy"}: {report.failed_items.length}
           </span>
-          <span className="text-amber-600 dark:text-amber-400">
+          <span className="whitespace-nowrap text-amber-600 dark:text-amber-400">
             {lang === "EN" ? "To Review" : "Do weryfikacji"}: {report.review_items.length}
           </span>
-          <span className="text-emerald-600 dark:text-emerald-400">
+          <span className="whitespace-nowrap text-emerald-600 dark:text-emerald-400">
             {lang === "EN" ? "Passed" : "Zaliczone"}: {report.passed_items.length}
           </span>
         </div>
